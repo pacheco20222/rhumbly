@@ -170,7 +170,7 @@ fn daemon_and_ui_help_advertise_their_entry_points() {
     rhumbly(repo.path(), &["ui", "--help"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Usage: rhumbly ui"));
+        .stdout(predicate::str::contains("ui [OPTIONS]"));
 }
 
 #[cfg(unix)]

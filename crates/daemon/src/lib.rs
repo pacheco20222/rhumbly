@@ -1,7 +1,8 @@
 //! Optional local warm daemon for Rhumbly (FR-14, §4).
 //!
-//! Provides an OS-protected local IPC transport (`0700` runtime directory and `0600` Unix
-//! socket, or loopback TCP on non-Unix platforms), mandatory per-session token authentication,
+//! On Unix the IPC transport is a `0600` socket in a `0700` runtime directory. On Windows it is
+//! loopback TCP, with the address and token files inside the user profile. Both have mandatory
+//! per-session token authentication,
 //! bounded JSONL framing, cooperative request cancellation, and bounded worker concurrency.
 //! Retrieval and indexing always delegate directly to `rhumbly-index`, `rhumbly-search`, and
 //! `rhumbly-context`.
@@ -16,6 +17,7 @@ mod error;
 mod ipc;
 mod lsp_outcome;
 mod lsp_pool;
+mod platform;
 mod server;
 pub mod wire;
 
@@ -29,6 +31,8 @@ pub use config::{
 pub use error::DaemonError;
 pub use lsp_outcome::{annotate_lsp_result, unavailable_lsp_result};
 pub use lsp_pool::{LspPool, LspRequestConfig, LspSessionKey};
+#[cfg(windows)]
+pub use platform::write_new_token_file;
 pub use server::{DaemonHandle, DaemonServer};
 pub use wire::{
     DaemonCommand, DiagnosticsParams, ErrorCode, ErrorPayload, RequestEnvelope, ResponseEnvelope,
@@ -54,4 +58,10 @@ pub fn extraction_coverage_text<'a>(
     coverage: impl Iterator<Item = (&'a str, &'a rhumbly_store::LanguageCoverage)>,
 ) -> String {
     query_text::extraction_coverage_text(coverage)
+}
+
+/// The socket used when none is given: `daemon/socket` in the index directory on Unix, and a
+/// per-workspace directory under `%LOCALAPPDATA%` on Windows.
+pub fn default_socket_path(index_dir: &std::path::Path) -> Result<std::path::PathBuf, DaemonError> {
+    platform::default_socket_path(index_dir)
 }

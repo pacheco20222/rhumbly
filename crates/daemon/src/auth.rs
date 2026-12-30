@@ -1,13 +1,14 @@
-use crate::DaemonError;
+use crate::{DaemonError, platform};
 use std::{
     fmt,
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 
 const TOKEN_BYTES: usize = 32;
 const MAX_TOKEN_LEN: usize = 256;
+const MAX_TOKEN_FILE: u64 = 4096;
 
 /// Per-session bearer secret required on every daemon request.
 #[derive(Clone, PartialEq, Eq)]
@@ -16,7 +17,8 @@ pub struct SessionToken(String);
 impl SessionToken {
     /// Generates a fresh 256-bit random token encoded as 64 lowercase hex characters.
     pub fn generate() -> Result<Self, DaemonError> {
-        let bytes = random_bytes()?;
+        let mut bytes = [0_u8; TOKEN_BYTES];
+        platform::fill_random(&mut bytes)?;
         Ok(Self(encode_hex(&bytes)))
     }
 
@@ -44,7 +46,8 @@ impl SessionToken {
         ct_eq(self.0.as_bytes(), candidate.as_bytes())
     }
 
-    /// Writes the token to `path` with owner-only (`0600`) permissions, refusing symlinks.
+    /// Writes the token to `path`, refusing symlinks: owner-only (`0600`) on Unix, and only inside
+    /// the user profile on Windows.
     pub fn write_to_file(&self, path: &Path) -> Result<(), DaemonError> {
         let parent = path
             .parent()
@@ -69,8 +72,11 @@ impl SessionToken {
                 "token path must be a regular file",
             ));
         }
-        verify_owner_only_file(path, &meta)?;
-        let raw = fs::read_to_string(path).map_err(|source| DaemonError::io(path, source))?;
+        platform::verify_private_file(path, &meta)?;
+        let mut raw = String::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(MAX_TOKEN_FILE).read_to_string(&mut raw))
+            .map_err(|source| DaemonError::io(path, source))?;
         Self::from_string(raw.trim_end_matches(['\r', '\n']))
     }
 }
@@ -103,25 +109,8 @@ fn encode_hex(bytes: &[u8; TOKEN_BYTES]) -> String {
     out
 }
 
-#[cfg(unix)]
-fn random_bytes() -> Result<[u8; TOKEN_BYTES], DaemonError> {
-    use std::io::Read;
-    let path = Path::new("/dev/urandom");
-    let mut file = fs::File::open(path).map_err(|source| DaemonError::io(path, source))?;
-    let mut bytes = [0_u8; TOKEN_BYTES];
-    file.read_exact(&mut bytes)
-        .map_err(|source| DaemonError::io(path, source))?;
-    Ok(bytes)
-}
-
-#[cfg(not(unix))]
-fn random_bytes() -> Result<[u8; TOKEN_BYTES], DaemonError> {
-    Err(DaemonError::Config(
-        "OS CSPRNG required for session token generation on non-Unix platforms".to_owned(),
-    ))
-}
-
 pub(crate) fn ensure_secure_parent(parent: &Path) -> Result<(), DaemonError> {
+    platform::check_state_location(parent)?;
     match fs::symlink_metadata(parent) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
@@ -136,7 +125,7 @@ pub(crate) fn ensure_secure_parent(parent: &Path) -> Result<(), DaemonError> {
                     "runtime path parent must be a directory",
                 ));
             }
-            verify_owner_only_dir(parent, &meta)?;
+            platform::verify_private_dir(parent, &meta)?;
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -158,48 +147,10 @@ pub(crate) fn ensure_secure_parent(parent: &Path) -> Result<(), DaemonError> {
                     "runtime directory must be a real directory",
                 ));
             }
-            verify_owner_only_dir(parent, &meta)
+            platform::verify_private_dir(parent, &meta)
         }
         Err(error) => Err(DaemonError::io(parent, error)),
     }
-}
-
-fn verify_owner_only_dir(path: &Path, meta: &fs::Metadata) -> Result<(), DaemonError> {
-    verify_owner_only_mode(
-        path,
-        meta,
-        "runtime directory must not allow group or other access (expected 0700)",
-    )
-}
-
-fn verify_owner_only_file(path: &Path, meta: &fs::Metadata) -> Result<(), DaemonError> {
-    verify_owner_only_mode(
-        path,
-        meta,
-        "token file must not allow group or other access (expected 0600)",
-    )
-}
-
-#[cfg(unix)]
-fn verify_owner_only_mode(
-    path: &Path,
-    meta: &fs::Metadata,
-    reason: &'static str,
-) -> Result<(), DaemonError> {
-    use std::os::unix::fs::PermissionsExt;
-    if (meta.permissions().mode() & 0o077) != 0 {
-        return Err(DaemonError::unsafe_path(path, reason));
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn verify_owner_only_mode(
-    _path: &Path,
-    _meta: &fs::Metadata,
-    _reason: &'static str,
-) -> Result<(), DaemonError> {
-    Ok(())
 }
 
 fn write_owner_only(path: &Path, bytes: &[u8]) -> Result<(), DaemonError> {

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::expect_used)]
 
+mod support;
+use support::runtime_dir;
+
 use rhumbly_daemon::{
     DaemonClient, DaemonConfig, DaemonServer, ErrorCode, ResponsePayload,
     wire::{ContextParams, SearchParams, SymbolParams, WireSearchMode},
@@ -43,7 +46,7 @@ fn unix_socket_and_token_permissions_are_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
     let repo = make_repo();
-    let base = tempdir().expect("create runtime base");
+    let base = runtime_dir().expect("create runtime base");
     let handle = start_test_daemon(repo.path(), base.path(), 1024 * 1024, 4);
     let runtime = base.path().join("run");
 
@@ -80,7 +83,7 @@ fn unix_socket_and_token_permissions_are_owner_only() {
 #[test]
 fn ping_status_index_search_symbol_context_and_strict_staleness() {
     let repo = make_repo();
-    let runtime = tempdir().expect("create runtime");
+    let runtime = runtime_dir().expect("create runtime");
     let handle = start_test_daemon(repo.path(), runtime.path(), 1024 * 1024, 4);
     let mut client =
         DaemonClient::connect(handle.socket_path(), handle.token().as_str()).expect("connect");
@@ -89,7 +92,7 @@ fn ping_status_index_search_symbol_context_and_strict_staleness() {
     assert!(matches!(
         &pong,
         ResponsePayload::Pong { pid, repo_root, .. }
-        if *pid == std::process::id() && Path::new(repo_root) == handle.repo_root()
+        if *pid == std::process::id() && Path::new(repo_root) == rhumbly_core::simplified(handle.repo_root())
     ));
 
     let before_index = client.status().expect("status");
@@ -239,7 +242,7 @@ fn ping_status_index_search_symbol_context_and_strict_staleness() {
 #[test]
 fn cancel_flips_active_flag_and_shutdown_cleans_socket() {
     let repo = make_repo();
-    let runtime = tempdir().expect("create runtime");
+    let runtime = runtime_dir().expect("create runtime");
     let mut handle = start_test_daemon(repo.path(), runtime.path(), 1024 * 1024, 4);
     let sock_path = handle.socket_path().to_path_buf();
     let mut client = DaemonClient::connect(&sock_path, handle.token().as_str()).expect("connect");
@@ -296,7 +299,7 @@ fn cancel_flips_active_flag_and_shutdown_cleans_socket() {
 #[test]
 fn bounded_concurrency_rejects_excess_connections_with_busy() {
     let repo = make_repo();
-    let runtime = tempdir().expect("create runtime");
+    let runtime = runtime_dir().expect("create runtime");
     let handle = start_test_daemon(repo.path(), runtime.path(), 1024 * 1024, 1);
 
     let mut client1 =

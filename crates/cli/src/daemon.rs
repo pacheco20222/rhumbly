@@ -74,6 +74,7 @@ impl StartArgs {
             Some(socket) => socket,
             None => default_socket(&workspace.index_dir())?,
         };
+        let default_token = self.token_file.is_none();
         let token_file = self.token_file.unwrap_or_else(|| {
             let mut path = socket.clone().into_os_string();
             path.push(".token");
@@ -88,6 +89,9 @@ impl StartArgs {
         let mut handle = DaemonServer::start(config)?;
         let flag = Arc::clone(handle.shutdown_flag());
         ctrlc::set_handler(move || flag.store(true, Ordering::Release))?;
+        if default_token {
+            remove_previous_token(&token_file)?;
+        }
         write_new_token(&token_file, handle.token().as_str())?;
         eprintln!(
             "daemon: started  socket {}  token file {}",
@@ -97,6 +101,42 @@ impl StartArgs {
         handle.wait()?;
         Ok(())
     }
+}
+
+/// Deletes the previous daemon's token at the default name on Windows, where it is out of sight in
+/// the user profile. This daemon holds the endpoint lock, so no other one is using it. A file that
+/// is not a token Rhumbly wrote stays, and the daemon then refuses to overwrite it.
+#[cfg(windows)]
+fn remove_previous_token(path: &Path) -> anyhow::Result<()> {
+    use std::io::Read;
+    let inspect = || format!("inspect previous token file {path:?}");
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(inspect),
+    }
+    let mut raw = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(TOKEN_LEN + 1).read_to_end(&mut raw))
+        .with_context(inspect)?;
+    // Empty when a daemon died between creating and writing it.
+    let ours =
+        raw.is_empty() || (raw.len() as u64 == TOKEN_LEN && raw.iter().all(u8::is_ascii_hexdigit));
+    if ours {
+        std::fs::remove_file(path)
+            .with_context(|| format!("remove previous token file {path:?}"))?;
+    }
+    Ok(())
+}
+
+/// Characters in a generated session token.
+#[cfg(windows)]
+const TOKEN_LEN: u64 = 64;
+
+#[cfg(unix)]
+fn remove_previous_token(_path: &Path) -> anyhow::Result<()> {
+    Ok(())
 }
 
 fn default_socket(index_dir: &Path) -> anyhow::Result<PathBuf> {
@@ -116,7 +156,7 @@ fn default_socket(index_dir: &Path) -> anyhow::Result<PathBuf> {
             });
         }
     }
-    Ok(index_dir.join("daemon/socket"))
+    Ok(rhumbly_daemon::default_socket_path(index_dir)?)
 }
 
 impl ConnectionArgs {
@@ -204,9 +244,8 @@ pub(super) fn write_new_token(path: &Path, token: &str) -> anyhow::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (path, token);
-        anyhow::bail!("owner-only token files are unsupported on this platform");
+        Ok(rhumbly_daemon::write_new_token_file(path, token)?)
     }
 }

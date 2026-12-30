@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::expect_used)]
 
+mod support;
+use support::runtime_dir;
+
 use rhumbly_adapters::lsp_live::{
     LspLimits,
     transport::{read_frame, write_frame},
@@ -122,7 +125,7 @@ fn semantic_req(
 
 fn rejects_when_trust_lsp_is_false() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), false, true);
     let mut client =
@@ -162,7 +165,7 @@ fn rejects_when_trust_lsp_is_false() {
 
 fn rejects_server_override_when_disallowed() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, false);
     let mut client =
@@ -215,7 +218,7 @@ fn retains_readiness_in_warm_pool() {
 
 fn warm_reuse_across_requests_and_edits() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -320,7 +323,7 @@ fn closes_stale_opened_doc_before_querying_other_file() {
     let repo = make_repo();
     fs::write(repo.path().join("a.rs"), "pub fn alpha() -> i32 { 1 }\n").expect("write a.rs");
     fs::write(repo.path().join("b.rs"), "pub fn beta() -> i32 { 2 }\n").expect("write b.rs");
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -386,7 +389,7 @@ fn closes_stale_opened_doc_before_querying_other_file() {
 
 fn limit_truncation_sets_truncated_flag() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -502,7 +505,7 @@ fn limit_truncation_sets_truncated_flag() {
 
 fn recovers_after_server_crash() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -563,7 +566,7 @@ fn recovers_after_server_crash() {
 
 fn evicts_lru_beyond_seven_sessions() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -592,7 +595,7 @@ fn evicts_lru_beyond_seven_sessions() {
 
 fn shutdown_reaps_warm_lsp_children() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -858,7 +861,7 @@ fn notify_status(writer: &mut impl Write, limits: &LspLimits, quiescent: bool) {
 
 fn ide_ops_and_workspace_diagnostics() {
     let repo = make_repo();
-    let runtime = tempdir().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let log = tempdir().expect("log");
     let handle = start_daemon(repo.path(), runtime.path(), true, true);
     let mut client =
@@ -1013,7 +1016,7 @@ fn external_targets_enforced_and_warm_reused() {
     fs::write(log.path().join("ext_uri.txt"), &ext_uri).expect("write ext_uri.txt");
 
     // 1. Daemon without allow_external_targets rejects allow_external_targets: true with Unauthorized.
-    let runtime1 = tempdir().expect("runtime1");
+    let runtime1 = runtime_dir().expect("runtime1");
     let handle1 = start_daemon_with(&repo_dir, runtime1.path(), true, true, false);
     let mut client1 =
         DaemonClient::connect(handle1.socket_path(), handle1.token().as_str()).expect("connect");
@@ -1044,7 +1047,7 @@ fn external_targets_enforced_and_warm_reused() {
     handle1.shutdown().expect("shutdown1");
 
     // 2. Daemon with allow_external_targets=true allows external when requested, and enforces false when omitted.
-    let runtime2 = tempdir().expect("runtime2");
+    let runtime2 = runtime_dir().expect("runtime2");
     let handle2 = start_daemon_with(&repo_dir, runtime2.path(), true, true, true);
     let mut client2 =
         DaemonClient::connect(handle2.socket_path(), handle2.token().as_str()).expect("connect");

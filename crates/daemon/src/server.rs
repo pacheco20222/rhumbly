@@ -4,8 +4,9 @@ use crate::{
     cancel::CancellationRegistry,
     config::ValidatedConfig,
     dispatch::{DispatchContext, dispatch_raw},
-    ipc::{Listener, Stream},
+    ipc::{Listener, RejectedStreams, Stream},
     lsp_pool::LspPool,
+    platform,
     wire::{ErrorCode, FrameRead, ResponseEnvelope, read_frame_until, write_frame},
 };
 use std::{
@@ -21,6 +22,8 @@ use std::{
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const BUSY_REJECT_TIMEOUT: Duration = Duration::from_millis(150);
+const DRAIN_IDLE_TIMEOUT: Duration = Duration::from_millis(200);
+const DRAIN_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Local warm daemon serving authenticated JSONL requests over OS-protected IPC.
 pub struct DaemonServer;
@@ -178,12 +181,14 @@ impl Drop for WorkerSlot {
 fn accept_loop(listener: Listener, shared: Arc<SharedState>) {
     let mut workers: Vec<JoinHandle<()>> = Vec::new();
     let mut last_activity = Instant::now();
+    let mut rejected = RejectedStreams::default();
     while !shared.shutdown_flag.load(Ordering::Acquire) {
         reap_finished(&mut workers);
+        rejected.sweep();
         match listener.try_accept() {
             Ok(Some(stream)) => {
                 last_activity = Instant::now();
-                dispatch_accepted(stream, &shared, &mut workers);
+                dispatch_accepted(stream, &shared, &mut workers, &mut rejected);
             }
             Ok(None) => {
                 if shared.active_workers.load(Ordering::Acquire) == 0
@@ -205,9 +210,14 @@ fn accept_loop(listener: Listener, shared: Arc<SharedState>) {
     listener.cleanup();
 }
 
-fn dispatch_accepted(stream: Stream, shared: &Arc<SharedState>, workers: &mut Vec<JoinHandle<()>>) {
+fn dispatch_accepted(
+    stream: Stream,
+    shared: &Arc<SharedState>,
+    workers: &mut Vec<JoinHandle<()>>,
+    rejected: &mut RejectedStreams,
+) {
     let Some(slot) = WorkerSlot::try_acquire(shared) else {
-        reject_busy(stream, shared.config.max_frame_bytes);
+        rejected.close(reject_busy(stream, shared.config.max_frame_bytes));
         return;
     };
     let worker_shared = Arc::clone(shared);
@@ -236,7 +246,7 @@ fn reap_finished(workers: &mut Vec<JoinHandle<()>>) {
     }
 }
 
-fn reject_busy(mut stream: Stream, max_frame_bytes: usize) {
+fn reject_busy(mut stream: Stream, max_frame_bytes: usize) -> Stream {
     let _ = stream.set_write_timeout(Some(BUSY_REJECT_TIMEOUT));
     let resp = ResponseEnvelope::error(
         "",
@@ -244,6 +254,7 @@ fn reject_busy(mut stream: Stream, max_frame_bytes: usize) {
         "daemon busy: max concurrent requests reached",
     );
     let _ = write_frame(&mut stream, &resp, max_frame_bytes);
+    stream
 }
 
 fn handle_connection(stream: Stream, shared: &SharedState) {
@@ -255,6 +266,7 @@ fn handle_connection(stream: Stream, shared: &SharedState) {
     };
     let mut reader = BufReader::new(stream);
     let mut buf = Vec::new();
+    let mut authenticated = false;
     let ctx = DispatchContext {
         config: &shared.config,
         token: &shared.token,
@@ -290,14 +302,24 @@ fn handle_connection(stream: Stream, shared: &SharedState) {
                     ),
                 );
                 let _ = write_frame(&mut writer, &err, shared.config.max_frame_bytes);
+                writer.finish_rejected(DRAIN_IDLE_TIMEOUT, DRAIN_DEADLINE);
                 break;
             }
             Ok(FrameRead::Line) => {
-                if buf.iter().all(u8::is_ascii_whitespace) {
+                let blank = buf.iter().all(u8::is_ascii_whitespace);
+                if blank && (authenticated || !platform::CLOSE_UNAUTHENTICATED) {
                     continue;
                 }
-                let resp = dispatch_raw(&ctx, &buf);
+                if blank {
+                    break;
+                }
+                let (resp, presented_token) = dispatch_raw(&ctx, &buf);
+                authenticated |= presented_token;
                 if write_frame(&mut writer, &resp, shared.config.max_frame_bytes).is_err() {
+                    break;
+                }
+                if !presented_token && platform::CLOSE_UNAUTHENTICATED {
+                    writer.finish_rejected(DRAIN_IDLE_TIMEOUT, DRAIN_DEADLINE);
                     break;
                 }
                 if shared.shutdown_flag.load(Ordering::Acquire) {

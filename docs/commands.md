@@ -48,3 +48,29 @@ The UI also runs in the foreground and prints its `127.0.0.1` URL and session
 token to stderr. Both servers handle Ctrl-C. Token files are created with
 owner-only permissions on Unix and must be new paths. Remove an old token
 file after its session ends before reusing its path.
+
+### Daemon and UI on Windows
+
+Windows is not supported yet; this describes the current behavior.
+
+The loopback TCP transport is temporary. It protects requests with a session
+token, which differs from the "OS access controls" wording in `PRODUCT.md`
+section 6. It must be revisited before Windows is declared supported.
+
+- The daemon listens on loopback TCP (`127.0.0.1`, random port). The socket
+  path names a file that holds the address, and `<socket>.lock` beside it
+  prevents a second daemon from taking over a running one.
+- The default socket is
+  `%LOCALAPPDATA%\rhumbly\run\<hash of the index directory>\socket`, not the
+  index directory, which may be on a drive that other users can write.
+- Socket and token files, including `--socket` and `--token-file` paths, must
+  be inside `%USERPROFILE%`. Rhumbly relies on the ACL they inherit there (the
+  user, `SYSTEM` and administrators). It does not read or change ACLs, so do not
+  use a profile folder that you have shared with other accounts.
+- Other local users can open a connection to the port, but every request needs
+  the session token. A connection that sends a frame without it is closed at
+  once, and a silent one after the request timeout (30 seconds). Unlike with
+  the Unix socket, a process that keeps reconnecting can still occupy the
+  daemon's request slots. Commands that find the daemon busy run locally.
+- A new daemon replaces the previous token file at the default path. A path
+  given with `--token-file` must be new.

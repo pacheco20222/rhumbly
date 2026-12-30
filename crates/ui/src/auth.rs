@@ -95,12 +95,10 @@ fn read_os_entropy(dest: &mut [u8; TOKEN_ENTROPY_BYTES]) -> Result<(), UiError> 
     file.read_exact(dest).map_err(UiError::EntropyUnavailable)
 }
 
-#[cfg(not(unix))]
-fn read_os_entropy(_dest: &mut [u8; TOKEN_ENTROPY_BYTES]) -> Result<(), UiError> {
-    Err(UiError::EntropyUnavailable(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "OS entropy source is only configured for Unix platforms",
-    )))
+#[cfg(windows)]
+fn read_os_entropy(dest: &mut [u8; TOKEN_ENTROPY_BYTES]) -> Result<(), UiError> {
+    getrandom::fill(dest)
+        .map_err(|error| UiError::EntropyUnavailable(std::io::Error::other(error.to_string())))
 }
 
 #[cfg(test)]

@@ -39,6 +39,8 @@ fn send_daemon_lsp(
     };
     match response.into_result() {
         Ok(payload) => extract(payload).map(Some),
+        // A busy daemon did nothing, so the command can run here. Unix keeps reporting it.
+        Err(DaemonError::Remote(err)) if cfg!(windows) && err.code == ErrorCode::Busy => Ok(None),
         Err(DaemonError::Remote(err)) if err.code == ErrorCode::Unauthorized => {
             eprintln!(
                 "note: running daemon rejected LSP request (missing --trust-lsp or override/external flag); using local LSP fallback"
@@ -85,6 +87,39 @@ mod tests {
         let _ = fs::remove_file(&token_a);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_daemon_leaves_the_command_to_run_locally() {
+        let repo = tempdir().expect("repo");
+        let workspace = rhumbly_workspace::discover(repo.path()).expect("workspace");
+        let socket = rhumbly_daemon::default_socket_path(&workspace.index_dir()).expect("socket");
+        let mut cfg = DaemonConfig::new(repo.path(), &socket);
+        cfg.token_path = Some(socket.with_file_name("socket.token"));
+        cfg.max_concurrent_requests = 1;
+        let handle = DaemonServer::start(cfg).expect("start daemon");
+        let silent = DaemonClient::connect(&socket, "x").expect("occupy the only slot");
+        std::thread::sleep(Duration::from_millis(100));
+
+        let timeout = Duration::from_secs(5);
+        let lsp = send_daemon_lsp(
+            &workspace,
+            timeout,
+            |client| client.ping(),
+            |_| Ok(serde_json::Value::Null),
+        );
+        assert!(lsp.expect("semantic fallback").is_none());
+        let graph = crate::daemon_route::read_graph_command(
+            repo.path(),
+            timeout,
+            rhumbly_daemon::DaemonCommand::Status,
+        );
+        assert!(graph.expect("graph fallback").is_none());
+
+        drop(silent);
+        handle.shutdown().expect("shutdown");
+        fs::remove_dir_all(socket.parent().expect("parent")).expect("remove test state");
+    }
+
     #[test]
     fn sends_repo_path_and_rejects_cross_workspace_daemon() {
         let outer = tempdir().expect("outer");
@@ -94,7 +129,7 @@ mod tests {
         fs::create_dir_all(&repo_b).expect("mkdir b");
 
         let ws_b = rhumbly_workspace::discover(&repo_b).expect("ws b");
-        let socket_in_b = ws_b.index_dir().join("daemon/socket");
+        let socket_in_b = rhumbly_daemon::default_socket_path(&ws_b.index_dir()).expect("socket");
         let mut token_os = socket_in_b.clone().into_os_string();
         token_os.push(".token");
         let token_in_b = PathBuf::from(token_os);
@@ -117,5 +152,9 @@ mod tests {
 
         handle.shutdown().expect("shutdown");
         let _ = fs::remove_file(&token_in_b);
+        if cfg!(windows) {
+            let state = socket_in_b.parent().expect("parent");
+            let _ = fs::remove_dir_all(state);
+        }
     }
 }

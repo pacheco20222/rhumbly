@@ -267,7 +267,7 @@ fn a_file_inside_a_worktree_copy_keeps_its_edits() {
 fn a_running_daemon_waits_for_the_project() {
     let repo = repository(&[("tsconfig.json", "{}"), ("a.ts", SOURCE)]);
     let workspace = rhumbly_workspace::discover(repo.path()).expect("workspace");
-    let socket = workspace.index_dir().join("daemon/socket");
+    let socket = rhumbly_daemon::default_socket_path(&workspace.index_dir()).expect("socket");
     let mut config = DaemonConfig::new(repo.path(), &socket);
     config.token_path = Some(socket.with_file_name("socket.token"));
     config.trust_lsp = true;
@@ -281,4 +281,7 @@ fn a_running_daemon_waits_for_the_project() {
         "{report}"
     );
     daemon.shutdown().expect("stop daemon");
+    if cfg!(windows) {
+        std::fs::remove_dir_all(socket.parent().expect("parent")).expect("remove test state");
+    }
 }

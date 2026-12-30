@@ -34,6 +34,16 @@ pub(crate) fn read_graph_command(
         {
             Ok(None)
         }
+        // A busy daemon did nothing, so the command can run here. Unix keeps reporting it.
+        Ok(response)
+            if cfg!(windows)
+                && response
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.code == ErrorCode::Busy) =>
+        {
+            Ok(None)
+        }
         Ok(response) => Ok(Some(response.into_result()?)),
         Err(DaemonError::Ipc(_) | DaemonError::FrameTooLarge(_)) => Ok(None),
         Err(DaemonError::Protocol(error))
@@ -50,16 +60,19 @@ pub(crate) fn connect_workspace_daemon(
     timeout: Duration,
 ) -> Option<DaemonClient> {
     let index_dir = workspace.index_dir();
-    let meta = fs::symlink_metadata(&index_dir).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return None;
+    // On Windows the daemon state is elsewhere, so a workspace without an index can have a daemon.
+    match fs::symlink_metadata(&index_dir) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => return None,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
     }
-    let daemon_dir = index_dir.join("daemon");
-    let daemon_meta = fs::symlink_metadata(&daemon_dir).ok()?;
+    let socket_path = rhumbly_daemon::default_socket_path(&index_dir).ok()?;
+    let daemon_dir = socket_path.parent()?;
+    let daemon_meta = fs::symlink_metadata(daemon_dir).ok()?;
     if daemon_meta.file_type().is_symlink() || !daemon_meta.is_dir() {
         return None;
     }
-    let socket_path = daemon_dir.join("socket");
     let mut token_os = socket_path.clone().into_os_string();
     token_os.push(".token");
     let token_path = PathBuf::from(token_os);

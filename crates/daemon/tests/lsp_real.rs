@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::expect_used)]
 
+mod support;
+use support::runtime_dir;
+
 use rhumbly_adapters::lsp_live::LspServerPreset;
 use rhumbly_core::RelativePath;
 use rhumbly_daemon::{
@@ -46,7 +49,7 @@ fn real_gopls_warm_daemon_reuse_and_clean_shutdown() {
         return;
     }
 
-    let runtime = TempDir::new().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let handle = start_trusted_daemon(root, runtime.path());
     let mut client =
         DaemonClient::connect(handle.socket_path(), handle.token().as_str()).expect("connect");
@@ -144,7 +147,7 @@ fn real_rust_analyzer_warm_daemon_reuse_and_clean_shutdown() {
         return;
     }
 
-    let runtime = TempDir::new().expect("runtime");
+    let runtime = runtime_dir().expect("runtime");
     let handle = start_trusted_daemon(root, runtime.path());
     let mut client =
         DaemonClient::connect(handle.socket_path(), handle.token().as_str()).expect("connect");
