@@ -33,7 +33,7 @@ pub(crate) struct SearchArgs {
     pub(crate) language: Option<crate::symbol::LanguageArg>,
 
     /// Restrict results to a repository-relative file, directory or glob in any search mode.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::path_arg::portable_path)]
     pub(crate) path: Option<String>,
 
     /// Match case-insensitively.

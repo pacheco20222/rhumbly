@@ -21,6 +21,7 @@ pub(crate) struct StatusArgs {
     #[arg(
         long = "path",
         value_name = "FILE",
+        value_parser = crate::path_arg::relative_path,
         conflicts_with_all = ["coverage", "git"]
     )]
     paths: Vec<RelativePath>,

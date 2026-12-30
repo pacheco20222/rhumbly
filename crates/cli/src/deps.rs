@@ -14,7 +14,7 @@ pub(super) struct DepsArgs {
     #[arg(long, value_enum)]
     ecosystem: Option<EcosystemArg>,
     /// Filter by a repository-relative file, directory or glob.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::path_arg::portable_path)]
     path: Option<String>,
     /// Include only unresolved local references.
     #[arg(long)]

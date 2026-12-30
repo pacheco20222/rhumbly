@@ -16,7 +16,7 @@ pub(super) struct AppArgs {
     #[arg(long)]
     category: Option<String>,
     /// Filter by a repository-relative file, directory or glob.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::path_arg::portable_path)]
     path: Option<String>,
     /// Maximum number of facts.
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_parser = |text: &str| bounded(text, MAX_LIMIT))]

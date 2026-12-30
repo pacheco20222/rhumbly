@@ -8,6 +8,7 @@ use std::{io::Write, path::Path};
 #[derive(Args)]
 pub(crate) struct AstArgs {
     /// Repository-relative source path.
+    #[arg(value_parser = crate::path_arg::portable_path)]
     path: String,
     /// Start of the selected half-open range, or a point if supplied alone.
     #[arg(long)]

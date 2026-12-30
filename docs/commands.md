@@ -1,6 +1,6 @@
 # Command reference
 
-Run `rhumbly <command> --help` for exact options. Use `--format compact` for terminal reading or `--format json` for structured output on retrieval commands.
+Run `rhumbly <command> --help` for exact options. Use `--format compact` for terminal reading or `--format json` for structured output on retrieval commands. On Windows, path arguments such as `outline PATH` and `--path` filters accept `\` as well as `/`. Paths written inside other arguments, such as a `search --mode path` pattern or an `implementations` `@path:byte` identity, still take `/` only.
 
 | Task | Commands |
 | --- | --- |

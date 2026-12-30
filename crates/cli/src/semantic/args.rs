@@ -11,7 +11,7 @@ const DEFAULT_LSP_TIMEOUT_SECONDS: u64 = 30;
 #[derive(Args)]
 pub(crate) struct LiveArgs {
     /// Repository-relative source file.
-    #[arg(long, value_name = "REL_PATH")]
+    #[arg(long, value_name = "REL_PATH", value_parser = crate::path_arg::relative_path)]
     pub(super) path: Option<RelativePath>,
     /// Language preset when `--path` is omitted for workspace-level queries.
     #[arg(long, value_enum)]
@@ -42,7 +42,11 @@ pub(crate) struct SemanticArgs {
     #[arg(value_enum)]
     pub(super) operation: Operation,
     /// Repository-relative source file for an edit preview.
-    #[arg(value_name = "REL_PATH", conflicts_with = "path")]
+    #[arg(
+        value_name = "REL_PATH",
+        conflicts_with = "path",
+        value_parser = crate::path_arg::relative_path
+    )]
     pub(super) preview_path: Option<RelativePath>,
     /// Proposed rename replacement.
     #[arg(long, value_name = "NAME")]

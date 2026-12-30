@@ -60,7 +60,7 @@ pub(super) struct GraphArgs {
     #[arg(long, value_parser = |text: &str| bounded(text, MAX_RESULTS))]
     limit: Option<usize>,
     /// Filter by a repository-relative file, directory or glob.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::path_arg::portable_path)]
     path: Option<String>,
     /// Minimum edge certainty.
     #[arg(long, value_enum)]

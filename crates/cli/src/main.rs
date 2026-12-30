@@ -22,6 +22,7 @@ mod knowledge;
 mod mcp;
 mod operations;
 mod output;
+mod path_arg;
 mod query;
 mod registry;
 mod semantic;

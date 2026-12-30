@@ -82,6 +82,7 @@ pub(super) fn run(
 #[derive(clap::Args)]
 pub(super) struct OutlineArgs {
     /// Indexed repository-relative source path.
+    #[arg(value_parser = crate::path_arg::relative_path)]
     path: RelativePath,
 
     /// Maximum number of results.

@@ -18,7 +18,7 @@ pub(super) struct KnowledgeArgs {
     #[arg(long)]
     kind: Option<KnowledgeKind>,
     /// Filter by a repository-relative file, directory or glob.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::path_arg::portable_path)]
     path: Option<String>,
     /// Include backticked symbol citations and their candidate targets.
     #[arg(long)]
