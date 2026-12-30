@@ -218,15 +218,16 @@ pub(super) fn coverage_header(
     text
 }
 
+/// [`escaped`] for a path, in the form that users and other programs expect.
+pub(crate) fn escaped_path(path: &Path) -> String {
+    escaped(&rhumbly_core::simplified(path).to_string_lossy())
+}
+
 /// Escapes control and invisible formatting characters as `\u{..}` for terminal output.
 ///
 /// Backslashes are deliberately left as-is so code snippets stay readable. A literal `\u{1b}`
 /// in source is therefore indistinguishable from an escaped ESC in compact output; use
 /// `--format json` when exact bytes matter.
-/// [`escaped`] for a path, in the form that users and other programs expect.
-pub(crate) fn escaped_path(path: &Path) -> String {
-    escaped(&rhumbly_core::simplified(path).to_string_lossy())
-}
 
 pub(super) fn escaped(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
