@@ -34,7 +34,7 @@ CLI examples omit the optional `--repo <PATH>` prefix. Replace sample names, tas
 | Discover context for a task | `rhumbly context 'Fix refresh token races' --tokenizer rhumbly-code-v1 --budget 5000` | `context` with `task`, `tokenizer: "rhumbly-code-v1"`, and `budget: 5000` |
 | Read more from a context item or omission | `rhumbly expand '<HANDLE>' --tokenizer rhumbly-code-v1 --budget 1000` | `expand` with `handle`, `tokenizer: "rhumbly-code-v1"`, and `budget: 1000` |
 | Assess a working-tree change | `rhumbly impact --base HEAD` and `rhumbly tests --affected --base HEAD` | `impact` and `tests` with `base: "HEAD"`, plus `affected: true` for `tests` |
-| Find routes or dependency injection declarations | `rhumbly app --category route` or `rhumbly app` | `app` with optional `category` |
+| Find routes (including Laravel groups/prefixes/panels and Yii 1.1 controllers) or DI declarations | `rhumbly app --category route` or `rhumbly app` | `app` with optional `category` |
 | Find Laravel models, relations, Blade components or views | `rhumbly app --adapter rhumbly.framework.laravel/1 --category eloquent_relation` (also `eloquent_model`, `eloquent_scope`, `eloquent_cast`, `blade_component`, `view`, `view_parameter`, `view_reference`) | `app` with `adapter` and `category` |
 | Find build, test, run and CI commands | `rhumbly targets` | `targets` |
 | Inspect the syntax tree of a file (JSON output, can be large) | `rhumbly ast src/auth/token.rs` | `ast` with `path` |

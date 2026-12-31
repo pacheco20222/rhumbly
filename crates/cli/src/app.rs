@@ -1,4 +1,7 @@
-use crate::{DEFAULT_LIMIT, MAX_LIMIT, TimeoutArg, bounded, output::Output};
+use crate::{
+    DEFAULT_LIMIT, MAX_LIMIT, TimeoutArg, bounded,
+    output::{Output, OutputFormat},
+};
 use rhumbly_search::{ApplicationRequest, application};
 use std::{io::Write, path::Path};
 
@@ -47,6 +50,7 @@ impl AppArgs {
             limit: self.limit,
             strict: self.strict,
             timeout: self.timeout.get(),
+            include_handler_locations: !matches!(output.format(), OutputFormat::Compact),
         })?;
         output.app(&response, self.describe)
     }

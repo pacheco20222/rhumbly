@@ -8,7 +8,10 @@ use crate::{
 use rhumbly_core::{ByteRange, ContentHash, Language, RelativePath, SymbolKind, language_for_path};
 use rusqlite::{Connection, Row, params};
 
+mod qualified;
 mod rows;
+
+pub use qualified::{PhpDefinition, PhpDefinitionQuery};
 
 pub(crate) use rows::{
     SymbolRow, decode_arity, decode_range, decode_status, decode_type_arity, decode_value_type,

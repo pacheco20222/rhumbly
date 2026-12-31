@@ -38,7 +38,9 @@ pub(super) fn collect_app_facts(
             if builder.nodes_truncated() {
                 break;
             }
-            routes.settle(&file.path, &mut fact);
+            if !routes.settle(&file.path, &mut fact) {
+                continue;
+            }
             match fact.category {
                 AppCategory::Route => {
                     add_route(
@@ -114,12 +116,20 @@ fn add_route(
     {
         attributes.insert(String::from("method"), method.clone());
     }
+    if attributes.len() < limits.max_attributes_per_node
+        && let Some(handler) = &fact.handler
+    {
+        attributes.insert(String::from("handler"), handler.clone());
+    }
     let qualified = fact.target.as_ref().map_or_else(
         || fact.name.clone(),
         |method| format!("{method} {}", fact.name),
     );
-    // A Flask decorator can declare multiple methods at the same source range.
-    let identity = if fact.adapter_id == "rhumbly.framework.python_web/1" {
+    // Flask decorators and Laravel match/resource calls can emit multiple routes at one range.
+    let identity = if matches!(
+        fact.adapter_id,
+        "rhumbly.framework.python_web/1" | "rhumbly.framework.php_web/1"
+    ) {
         &qualified
     } else {
         &fact.name

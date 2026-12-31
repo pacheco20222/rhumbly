@@ -310,3 +310,43 @@ fn parse_row(
     }
     Ok(())
 }
+
+#[test]
+fn php_laravel_and_yii_routes_show_full_url_and_handler() -> Result<()> {
+    let repo = indexed(&[
+        (
+            "routes/api.php",
+            br#"<?php
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\PromotionCatalogController;
+Route::prefix('v1')->group(function () {
+    Route::get('promotions', [PromotionCatalogController::class, 'index']);
+});
+"#,
+        ),
+        (
+            "routes/custom.php",
+            b"<?php\nRoute::get('orphan', fn () => 1);\n",
+        ),
+        (
+            "protected/modules/panel/PanelModule.php",
+            b"<?php\nclass PanelModule extends CWebModule {}\n",
+        ),
+        (
+            "protected/modules/panel/controllers/FeedbackController.php",
+            b"<?php\nclass FeedbackController extends CController {\n    public function actionDetalle($id) {}\n}\n",
+        ),
+    ])?;
+    let text = run_text(
+        repo.path(),
+        &["app", "--category", "route", "--format", "compact"],
+    )?;
+    for expected in [
+        "GET /api/v1/promotions -> PromotionCatalogController::index : 5",
+        "GET orphan -> closure : 2",
+        "panel/feedback/detalle -> FeedbackController::actionDetalle : 3",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}`:\n{text}");
+    }
+    Ok(())
+}
