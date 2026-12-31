@@ -215,3 +215,25 @@ fn javascript_routes_obey_input_depth_and_fact_limits() {
     assert!(capped.truncated);
     assert_eq!(capped.facts.len(), 1);
 }
+
+#[test]
+fn laravel_match_rejects_invalid_verbs_and_bounded_inputs_leave_a_trace() {
+    let methods = "'GET',".repeat(17);
+    let path = "/".repeat(4_097);
+    for route in [
+        "Route::match(['bogus'], '/short', 'A@b');".to_owned(),
+        format!("Route::match([{methods}], '/short', 'A@b');"),
+        format!("Route::match(['GET', 'POST'], '{path}x', 'A@b');"),
+    ] {
+        let source = format!("<?php {route} Route::get('/kept', 'A@b');");
+        let result = extract(
+            "routes/web.php",
+            source.as_bytes(),
+            "rhumbly.framework.php_web/1",
+            AppLimits::default(),
+        );
+        assert!(result.truncated, "missing coverage trace for {route:.80}");
+        assert_eq!(result.facts.len(), 1, "unexpected facts for {route:.80}");
+        assert_eq!(result.facts[0].name, "/kept");
+    }
+}

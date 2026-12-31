@@ -1,15 +1,34 @@
-use super::{argument, children, quoted, text};
-use crate::application::{AppCategory, Emitter};
+use super::{argument, children, php_laravel, quoted, text};
+use crate::{
+    Language,
+    application::{AppCategory, AppExtraction, AppLimits, Emitter},
+    php_names::Namespaces,
+};
 use rhumbly_core::Certainty::Explicit;
 use tree_sitter::Node;
 
-pub(super) fn visit(node: Node<'_>, source: &[u8], emitter: &mut Emitter) {
-    match node.kind() {
-        "attribute" => symfony_route(node, source, emitter),
-        "scoped_call_expression" => laravel_route(node, source, emitter),
-        "member_call_expression" => binding(node, source, emitter),
-        _ => {}
-    }
+pub(super) fn extract(
+    id: &'static str,
+    path: &str,
+    source: &[u8],
+    limits: AppLimits,
+) -> AppExtraction {
+    let mut namespaces = Namespaces::default();
+    super::extract(
+        id,
+        Language::Php,
+        source,
+        limits,
+        |node, bytes, emitter| match node.kind() {
+            "program" => {
+                namespaces = Namespaces::read(node, bytes, emitter);
+                php_laravel::scan_program(node, path, bytes, &namespaces, emitter);
+            }
+            "attribute" => symfony_route(node, bytes, emitter),
+            "member_call_expression" => binding(node, bytes, emitter),
+            _ => {}
+        },
+    )
 }
 
 fn symfony_route(node: Node<'_>, source: &[u8], emitter: &mut Emitter) {
@@ -35,38 +54,6 @@ fn symfony_route(node: Node<'_>, source: &[u8], emitter: &mut Emitter) {
     })();
     if let Some(route) = route {
         emitter.emit(node.byte_range(), AppCategory::Route, route, None, Explicit);
-    }
-}
-
-fn laravel_route(node: Node<'_>, source: &[u8], emitter: &mut Emitter) {
-    let route = (|| {
-        let scope = text(node.child_by_field_name("scope")?, source)?;
-        if !matches!(
-            scope.trim_start_matches('\\'),
-            "Route" | "Illuminate\\Support\\Facades\\Route"
-        ) {
-            return None;
-        }
-        let method = match text(node.child_by_field_name("name")?, source)? {
-            "get" => "GET",
-            "post" => "POST",
-            "put" => "PUT",
-            "patch" => "PATCH",
-            "delete" => "DELETE",
-            _ => return None,
-        };
-        let args = node.child_by_field_name("arguments")?;
-        let path = literal(argument(children(args).next()?)?, source)?;
-        Some((path, method))
-    })();
-    if let Some((path, method)) = route {
-        emitter.emit(
-            node.byte_range(),
-            AppCategory::Route,
-            path,
-            Some(method),
-            Explicit,
-        );
     }
 }
 
@@ -100,7 +87,7 @@ fn binding(node: Node<'_>, source: &[u8], emitter: &mut Emitter) {
     }
 }
 
-pub(super) fn literal<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+pub(crate) fn literal<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
     if !matches!(node.kind(), "string" | "encapsed_string")
         || !children(node).all(|child| matches!(child.kind(), "string_content" | "escape_sequence"))
     {
@@ -109,15 +96,22 @@ pub(super) fn literal<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
     quoted(node, source)
 }
 
-pub(super) fn binding_name<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
-    if node.kind() == "class_constant_access_expression" {
-        let mut parts = children(node);
-        let class = parts.next()?;
-        if matches!(class.kind(), "name" | "qualified_name" | "relative_name")
-            && text(parts.next()?, source)?.eq_ignore_ascii_case("class")
-        {
-            return text(class, source);
-        }
+pub(crate) fn class_constant<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+    if node.kind() != "class_constant_access_expression" {
+        return None;
     }
-    literal(node, source)
+    let mut parts = children(node);
+    let class_node = parts.next()?;
+    if matches!(
+        class_node.kind(),
+        "name" | "qualified_name" | "relative_name"
+    ) && text(parts.next()?, source)?.eq_ignore_ascii_case("class")
+    {
+        return text(class_node, source);
+    }
+    None
+}
+
+pub(super) fn binding_name<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+    class_constant(node, source).or_else(|| literal(node, source))
 }

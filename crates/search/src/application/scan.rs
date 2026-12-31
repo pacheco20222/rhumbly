@@ -35,6 +35,10 @@ pub(super) fn scan(
             .filter(|adapter| {
                 adapter.supports(path)
                     && request
+                        .category
+                        .as_deref()
+                        .is_none_or(|cat| adapter.supports_category(cat))
+                    && request
                         .adapter
                         .as_deref()
                         .is_none_or(|id| id == adapter.descriptor().id)
@@ -197,6 +201,17 @@ fn collect(
         let settled = routes.as_deref_mut().map_or(Settled::Done(None), |routes| {
             routes.settle(evidence.path, &mut fact)
         });
+        if matches!(settled, Settled::Drop) {
+            continue;
+        }
+        if matches!(settled, Settled::Limited) {
+            response.truncated = true;
+            note(
+                &mut response.partial_reasons,
+                "extraction limit",
+                Some(evidence.path),
+            );
+        }
         let matches = matches_filters(request, &fact);
         // The query may name the URL that the unread file would have supplied.
         if let (Settled::Hidden, Some(routes)) = (&settled, routes.as_deref())
@@ -223,7 +238,7 @@ fn collect(
         let line = lines.line_at(fact.anchor);
         let prefix_source = match settled {
             Settled::Done(source) => source,
-            Settled::Hidden => None,
+            Settled::Hidden | Settled::Drop | Settled::Limited => None,
         };
         response.facts.push(ApplicationHit {
             path: evidence.path.clone(),
@@ -231,6 +246,7 @@ fn collect(
             file_hash: evidence.file_hash,
             line,
             fact,
+            handler_location: None,
             prefix_source,
         });
     }

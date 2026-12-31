@@ -2,9 +2,11 @@
 
 mod frameworks;
 mod infra;
+pub mod php_routes;
 pub mod routes;
 
 pub const LARAVEL_ADAPTER_ID: &str = "rhumbly.framework.laravel/1";
+pub const YII_ADAPTER_ID: &str = "rhumbly.framework.yii/1";
 
 use rhumbly_core::{ByteRange, Certainty};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -120,9 +122,16 @@ pub struct AppFact {
     pub name: String,
     pub target: Option<String>,
     pub certainty: Certainty,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handler: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub middleware: Vec<String>,
     /// Set when the route's URL depends on callers. [`routes::RouteLinks`] settles it.
     #[serde(skip)]
     pub(crate) group: Option<Box<routes::RouteGroup>>,
+    /// Set when a PHP route depends on cross-file inheritance or routing files.
+    #[serde(skip)]
+    pub(crate) php_route: Option<Box<php_routes::PhpRoute>>,
 }
 
 pub(super) fn serialize_range<S: Serializer>(
@@ -158,6 +167,10 @@ impl AppExtraction {
 
 pub trait AppAdapter: Sync {
     fn descriptor(&self) -> AdapterDescriptor;
+    fn categories(&self) -> &'static [AppCategory];
+    fn supports_category(&self, category: &str) -> bool {
+        self.categories().iter().any(|c| c.as_str() == category)
+    }
     fn supports(&self, path: &str) -> bool;
     fn extract(&self, path: &str, source: &[u8], limits: AppLimits) -> AppExtraction;
 }
@@ -167,6 +180,7 @@ pub fn adapters() -> &'static [&'static dyn AppAdapter] {
         &frameworks::AspNetCore,
         &frameworks::PhpWeb,
         &frameworks::Laravel,
+        &frameworks::Yii,
         &frameworks::RustWeb,
         &frameworks::ScriptWeb,
         &frameworks::PythonWeb,
@@ -254,8 +268,43 @@ impl Emitter {
                 name: name.to_owned(),
                 target: target.map(str::to_owned),
                 certainty,
+                handler: None,
+                middleware: Vec::new(),
                 group: None,
+                php_route: None,
             });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_php_route(
+        &mut self,
+        range: Range<usize>,
+        name: &str,
+        target: Option<&str>,
+        certainty: Certainty,
+        handler: Option<String>,
+        middleware: Vec<String>,
+        php_route: Option<Box<php_routes::PhpRoute>>,
+    ) {
+        let (mut handler, mut middleware, mut php_route) = (handler, middleware, php_route);
+        let mut clipped = clip_handler(&mut handler) | clip_middleware(&mut middleware);
+        if let Some(php_routes::PhpRoute::Laravel {
+            relative_string_handler,
+            ..
+        }) = php_route.as_deref_mut()
+        {
+            clipped |= clip_handler(relative_string_handler);
+        }
+        if clipped {
+            self.truncate();
+        }
+        let emitted = self.result.facts.len();
+        self.emit(range, AppCategory::Route, name, target, certainty);
+        if let Some(fact) = self.result.facts.get_mut(emitted) {
+            fact.handler = handler;
+            fact.middleware = middleware;
+            fact.php_route = php_route;
         }
     }
 
@@ -285,4 +334,30 @@ impl Emitter {
         }
         self.result
     }
+}
+
+/// Drops a handler name longer than one fact may hold.
+fn clip_handler(handler: &mut Option<String>) -> bool {
+    let long = handler
+        .as_ref()
+        .is_some_and(|name| name.len() > MAX_FACT_TEXT_BYTES);
+    if long {
+        *handler = None;
+    }
+    long
+}
+
+/// Keeps the leading middleware names that fit in one fact, empty names included.
+fn clip_middleware(middleware: &mut Vec<String>) -> bool {
+    let mut bytes = 0;
+    let kept = middleware
+        .iter()
+        .take_while(|name| {
+            bytes += name.len() + std::mem::size_of::<String>();
+            bytes <= MAX_FACT_TEXT_BYTES
+        })
+        .count();
+    let clipped = kept < middleware.len();
+    middleware.truncate(kept);
+    clipped
 }

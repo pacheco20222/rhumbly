@@ -12,11 +12,16 @@ the compact header gives the reason and names example paths when available.
 
 Compact output groups facts into sections by category, certainty and adapter, in
 the order of the first fact, then by file with 1-based line numbers computed
-from the verified bytes. HTTP routes print `METHODS NAME : LINES`, sharing a row
-when facts in the same file and section have the same name and lines; routes
-without a target print `NAME : LINES`, and routes whose target is not an HTTP
-method print `NAME -> TARGET : LINES` like other categories. JSON and JSONL
-carry the full byte ranges and provenance.
+from the verified bytes. HTTP routes print `METHODS NAME : LINES` (or
+`METHODS NAME -> HANDLER : LINES` when a handler is extracted, using the short
+class name), sharing a row when facts in the same file and section have the
+same name, handler and lines; full URLs carry a leading slash while unresolved
+partial paths do not. Routes without an HTTP method print `NAME : LINES` (or
+`NAME -> HANDLER : LINES`), and other categories print `NAME -> TARGET : LINES`.
+JSON and JSONL carry the full byte ranges, provenance, and optional `handler`,
+`handler_location` (when the handler definition is unique in the index) and
+`middleware` fields. If the handler lookup reaches the query deadline, the response
+reports partial coverage for handler locations.
 
 ASP.NET `MapGet`-style routes carry the certainty of their URL. A route mapped on
 the application itself is `explicit`. A route whose `MapGroup` prefix is known is
@@ -90,5 +95,78 @@ The Blade scanner skips Blade and HTML comments, verbatim and PHP blocks, and
 escaped directives. Each adapter caps input at 1 MiB, emits at most 1,024 facts
 per file and uses depth and deadline budgets. An exhausted budget marks the
 result as truncated. A PHP file whose text holds none of the supported names is
-complete without being parsed. The Laravel facts are available via `app` and do not add
-application nodes or edges to the graph.
+complete without being parsed. The Laravel model/view facts are available via
+`app` and do not add application nodes or edges to the graph.
+
+### PHP routes (FR-05)
+
+`rhumbly.framework.php_web/1` extracts Laravel routes with joined group and file
+prefixes, handlers and middleware:
+
+- **Groups and chains:** `Route::prefix(...)->group(...)`, chained modifiers in
+  any order (`middleware`, `name`, `controller`, `domain`, `namespace`, `as`),
+  `Route::group([...], fn)`, nested groups, and modifier-led verbs such as
+  `Route::middleware('auth')->get(...)`. Joined URLs are `inferred`. Opaque
+  group attributes and callbacks keep each route's literal as `unresolved`.
+  Named functions and ordinary methods also keep literal routes unresolved.
+  Recognized provider entry methods and panel registration chains supply their
+  own routing context.
+- **File prefixes:** `withRouting(web:, api:, health:, apiPrefix:)` in
+  `bootstrap/app.php` and `RouteServiceProvider` `group(base_path('...'))` /
+  `__DIR__ . '/...'` with literal paths only. Literal `require` and `include`
+  expressions and provider `$this->loadRoutesFrom(...)` calls inside routing
+  groups inherit their enclosing prefixes. `base_path`, `app()->basePath` and
+  `$this->app->basePath` resolve from the claiming application's root. When
+  a file under `routes/` loads another file, the target stays unresolved because
+  the loader may itself be mounted under a prefix. An oversized provider
+  makes file-prefix resolution partial and leaves affected routes unresolved.
+  A top-level `health:` emits an `explicit` `GET` route. `then:` closures and direct routes
+  in `bootstrap/app.php` have no file prefix. Rhumbly skips the body of
+  `withRouting(using: ...)`, marks coverage partial and reports the
+  application's route files as `unresolved`. An application with no custom routing uses the `routes/web.php`
+  and `routes/api.php` defaults. Unclaimed or conflicting route files stay
+  `unresolved`.
+- **Panel providers:** routes inside `->routes(fn)` and
+  `->authenticatedRoutes(fn)` of a class extending `PanelProvider` with exactly
+  one literal `->path(...)` on the panel's own chain get that prefix
+  (`inferred`). Dynamic or conflicting panel paths stay `unresolved`. Page and resource routes generated
+  by the panel itself are not extracted.
+- **Verbs and resources:** `get`, `post`, `put`, `patch`, `delete`, `options`,
+  `any`, `match([...])`, `view`, `redirect`, and `resource`/`apiResource` (with
+  `only`/`except`, `inferred`). Dotted resources expand nested paths. Actions
+  that require uncertain parameters stay `unresolved`. Oversized resource
+  declarations produce bounded unresolved literals and mark extraction
+  truncated. The source range still covers the declaration. Match lists are
+  capped at 16 entries and accept GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS.
+  Oversized verb paths, invalid or dynamic match lists, `resources`,
+  `apiResources`, `fallback`, dynamic resource names and non-literal route paths
+  mark coverage partial.
+- **Handlers and middleware:** `[X::class, 'method']`, invokable `X::class`,
+  `'X@method'`, closures (`closure`), and group controllers are resolved through
+  PHP `use` imports. Laravel group namespaces apply to relative legacy
+  `'X@method'` strings. Middleware from outer groups to the route is recorded
+  in order.
+
+`rhumbly.framework.yii/1` extracts Yii 1.1 controller routes:
+
+- Non-abstract `<Name>Controller` classes in a `controllers/` directory (in a
+  file of the same name) extending global `CController` over up to 8 indexed
+  steps, or ending at an unindexed global `Controller`. Names resolve through
+  the file's namespace and imports. Duplicate bases favor the same
+  `protected` root and then the nearest directory. Ties and other unindexed
+  bases leave candidate routes `unresolved`.
+- Public non-static `action<Name>` methods (case-insensitive, excluding
+  `action()` and `actions()`) and literal keys returned from `actions()` (with
+  the literal class or alias as handler). Keys ending in a dot are action
+  providers and are skipped. A dynamic `actions()` return or action key marks
+  coverage partial.
+- Emits the route ID `module/controller/action` (`inferred`, no HTTP method),
+  joining nested modules when a sibling `<Module>Module.php` extends
+  `CWebModule`. URL rules in `urlManager` configuration can change the address
+  and are out of scope. Abstract controllers and inherited actions are out of
+  scope.
+- Controllers under `modules/<x>/controllers` without an indexed `<X>Module.php` extending `CWebModule` stay `unresolved`.
+
+Graph and architecture queries join PHP routes using the same cross-file rules
+as `app`. With `--category route`, only adapters that can emit routes are
+scanned, so unrelated files are not named in partial-coverage headers.

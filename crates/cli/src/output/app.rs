@@ -45,6 +45,7 @@ enum RowKind<'a> {
 struct Row<'a> {
     kind: RowKind<'a>,
     name: &'a str,
+    handler: Option<&'a str>,
     lines: Vec<usize>,
 }
 
@@ -111,12 +112,18 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row<'_>) -> fmt::Result {
             if !row.name.is_empty() {
                 write!(f, " {}", escaped(row.name))?;
             }
+            if let Some(handler) = row.handler {
+                write!(f, " -> {}", escaped(handler))?;
+            }
         }
         RowKind::Named(Some(target)) => {
             write!(f, "{} -> {}", escaped(row.name), escaped(target))?;
         }
         RowKind::Named(None) => {
             f.write_str(&escaped(row.name))?;
+            if let Some(handler) = row.handler {
+                write!(f, " -> {}", escaped(handler))?;
+            }
         }
     }
     f.write_str(" : ")?;
@@ -183,10 +190,16 @@ fn push_file_fact<'a>(files: &mut Vec<FileGroup<'a>>, hit: &'a ApplicationHit) {
     };
     let name = hit.fact.name.as_str();
     let target = hit.fact.target.as_deref();
+    let handler = hit
+        .fact
+        .handler
+        .as_deref()
+        .map(|h| h.rsplit('\\').next().unwrap_or(h));
     let is_route_method =
         hit.fact.category == AppCategory::Route && target.is_some_and(is_http_method);
     if let Some(row) = file.rows.iter_mut().find(|row| {
         row.name == name
+            && row.handler == handler
             && match (&row.kind, is_route_method, target) {
                 (RowKind::RouteMethods(methods), true, Some(method)) => {
                     methods.as_slice() == [method]
@@ -204,6 +217,7 @@ fn push_file_fact<'a>(files: &mut Vec<FileGroup<'a>>, hit: &'a ApplicationHit) {
         file.rows.push(Row {
             kind,
             name,
+            handler,
             lines: vec![hit.line],
         });
     }
@@ -219,6 +233,7 @@ fn merge_rows(rows: &mut Vec<Row<'_>>) {
             && let Some(existing) = merged.iter_mut().find(|existing| {
                 matches!(existing.kind, RowKind::RouteMethods(_))
                     && existing.name == row.name
+                    && existing.handler == row.handler
                     && existing.lines == row.lines
             })
             && let RowKind::RouteMethods(existing_methods) = &mut existing.kind
@@ -234,6 +249,15 @@ fn merge_rows(rows: &mut Vec<Row<'_>>) {
 fn is_http_method(target: &str) -> bool {
     matches!(
         target,
-        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" | "TRACE" | "CONNECT"
+        "GET"
+            | "HEAD"
+            | "POST"
+            | "PUT"
+            | "DELETE"
+            | "PATCH"
+            | "OPTIONS"
+            | "TRACE"
+            | "CONNECT"
+            | "ANY"
     )
 }

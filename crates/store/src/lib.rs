@@ -59,7 +59,10 @@ pub use status_coverage::{CoverageSnapshot, ExtractionCoverage};
 pub use status_paths::{
     PublishedPathSnapshot, StoredExtractionStatus, StoredPathExtraction, StoredPathRecord,
 };
-pub use symbols::{LanguageCoverage, SymbolCandidate, SymbolQuery, SymbolSnapshot};
+pub use symbols::{
+    LanguageCoverage, PhpDefinition, PhpDefinitionQuery, SymbolCandidate, SymbolQuery,
+    SymbolSnapshot,
+};
 #[cfg(test)]
 mod tests;
 

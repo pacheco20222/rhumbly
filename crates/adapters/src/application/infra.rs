@@ -28,6 +28,11 @@ impl AppAdapter for Docker {
         DOCKER
     }
 
+    fn categories(&self) -> &'static [super::AppCategory] {
+        use super::AppCategory::*;
+        &[ContainerImage, Dependency, Port, Service]
+    }
+
     fn supports(&self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or_default();
         !GithubActions.supports(path)
@@ -57,6 +62,11 @@ impl AppAdapter for Docker {
 impl AppAdapter for GithubActions {
     fn descriptor(&self) -> AdapterDescriptor {
         ACTIONS
+    }
+
+    fn categories(&self) -> &'static [super::AppCategory] {
+        use super::AppCategory::*;
+        &[CiAction, CiJob, CiTrigger, Dependency]
     }
 
     fn supports(&self, path: &str) -> bool {

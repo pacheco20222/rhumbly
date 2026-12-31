@@ -1,5 +1,6 @@
 use super::{
-    AdapterDescriptor, AppAdapter, AppExtraction, AppLimits, Emitter, MAX_APP_INPUT_BYTES,
+    AdapterDescriptor, AppAdapter, AppCategory, AppExtraction, AppLimits, Emitter,
+    MAX_APP_INPUT_BYTES,
 };
 use crate::Language;
 use tree_sitter::Node;
@@ -8,11 +9,14 @@ pub(super) mod csharp;
 mod go;
 mod laravel;
 pub(super) use laravel::Laravel;
-mod php;
-mod php_relevance;
+pub(super) mod php;
+pub(super) mod php_laravel;
+pub(super) mod php_relevance;
 mod python;
 mod rust;
 mod script;
+mod yii;
+pub(super) use yii::Yii;
 
 pub(super) struct AspNetCore;
 pub(super) struct PhpWeb;
@@ -31,6 +35,14 @@ impl AppAdapter for AspNetCore {
                 "Use* middleware on app or an IApplicationBuilder parameter",
             ],
         }
+    }
+
+    fn categories(&self) -> &'static [AppCategory] {
+        &[
+            AppCategory::Route,
+            AppCategory::DiRegistration,
+            AppCategory::Middleware,
+        ]
     }
 
     fn supports(&self, path: &str) -> bool {
@@ -55,28 +67,26 @@ impl AppAdapter for PhpWeb {
         AdapterDescriptor {
             id: "rhumbly.framework.php_web/1",
             constructs: &[
-                "Laravel Route::get/post/put/patch/delete with literal paths",
+                "Laravel routes, groups, file prefixes, Filament panel routes, resources, handlers and middleware",
                 "Symfony Route attributes with literal paths",
                 "Laravel $this->app->bind/singleton with class constants or literal names",
             ],
         }
     }
 
-    fn supports(&self, path: &str) -> bool {
-        path.ends_with(".php")
+    fn categories(&self) -> &'static [AppCategory] {
+        &[AppCategory::Route, AppCategory::DiRegistration]
     }
 
-    fn extract(&self, _path: &str, source: &[u8], limits: AppLimits) -> AppExtraction {
+    fn supports(&self, path: &str) -> bool {
+        path.ends_with(".php") && !path.ends_with(".blade.php")
+    }
+
+    fn extract(&self, path: &str, source: &[u8], limits: AppLimits) -> AppExtraction {
         if readable(source, limits) && !php_relevance::web(source) {
             return AppExtraction::default();
         }
-        extract(
-            self.descriptor().id,
-            Language::Php,
-            source,
-            limits,
-            php::visit,
-        )
+        php::extract(self.descriptor().id, path, source, limits)
     }
 }
 
@@ -131,7 +141,7 @@ fn extract(
     emitter.finish()
 }
 
-fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+pub(super) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let mut cursor = node.walk();
     let mut current = cursor.goto_first_child().then(|| cursor.node());
     std::iter::from_fn(move || {
@@ -142,15 +152,15 @@ fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     .filter(|node| node.is_named() && !node.is_extra())
 }
 
-fn child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+pub(super) fn child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     children(node).find(|node| node.kind() == kind)
 }
 
-fn text<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+pub(super) fn text<'a>(node: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
     node.utf8_text(source).ok()
 }
 
-fn argument(node: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn argument(node: Node<'_>) -> Option<Node<'_>> {
     let name = node.child_by_field_name("name");
     children(node).find(|child| Some(*child) != name)
 }
@@ -174,6 +184,10 @@ macro_rules! route_adapter {
                     id: $id,
                     constructs: $constructs,
                 }
+            }
+
+            fn categories(&self) -> &'static [AppCategory] {
+                &[AppCategory::Route]
             }
 
             fn supports(&self, path: &str) -> bool {

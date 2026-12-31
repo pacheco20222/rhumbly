@@ -5,10 +5,16 @@
 
 use super::laravel::RELATIONS;
 
-/// Whether `php::visit` can emit a fact for this source.
+/// Whether `php::extract` can emit a fact for this source.
 pub(super) fn web(source: &[u8]) -> bool {
     contains(source, b"Route")
+        || contains(source, b"withRouting")
         || contains(source, b"app") && (contains(source, b"bind") || contains(source, b"singleton"))
+}
+
+/// Whether `yii` can emit a fact for this source.
+pub(super) fn yii(source: &[u8]) -> bool {
+    contains_ignoring_case(source, b"class") && contains_ignoring_case(source, b"action")
 }
 
 /// Whether the Laravel adapter can emit a fact for this source. Its models, components and
@@ -23,11 +29,11 @@ pub(super) fn laravel(source: &[u8]) -> bool {
         || calls_view(source)
 }
 
-fn contains(source: &[u8], word: &[u8]) -> bool {
+pub(crate) fn contains(source: &[u8], word: &[u8]) -> bool {
     source.windows(word.len()).any(|window| window == word)
 }
 
-fn contains_ignoring_case(source: &[u8], word: &[u8]) -> bool {
+pub(crate) fn contains_ignoring_case(source: &[u8], word: &[u8]) -> bool {
     source
         .windows(word.len())
         .any(|window| window.eq_ignore_ascii_case(word))

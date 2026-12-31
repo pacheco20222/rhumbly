@@ -12,10 +12,12 @@ use route_links::RouteScan;
 use serde::Serialize;
 use std::{path::PathBuf, time::Duration};
 
+mod handlers;
 mod route_links;
 mod scan;
 
 pub use route_links::PrefixEvidence;
+pub type HandlerLocation = PrefixEvidence;
 
 const MAX_SCAN_FILES: u32 = 20_000;
 
@@ -32,6 +34,8 @@ pub struct ApplicationRequest {
     pub limit: usize,
     pub strict: bool,
     pub timeout: Duration,
+    /// Include unique indexed handler locations in structured output.
+    pub include_handler_locations: bool,
 }
 
 impl Default for ApplicationRequest {
@@ -46,6 +50,7 @@ impl Default for ApplicationRequest {
             limit: DEFAULT_LIMIT,
             strict: false,
             timeout: DEFAULT_TIMEOUT,
+            include_handler_locations: true,
         }
     }
 }
@@ -60,6 +65,8 @@ pub struct ApplicationHit {
     pub line: usize,
     #[serde(flatten)]
     pub fact: AppFact,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handler_location: Option<HandlerLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefix_source: Option<PrefixEvidence>,
 }
@@ -200,7 +207,7 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
             deadline,
         )
     });
-    let incomplete_scan = scan::scan(
+    let mut incomplete_scan = scan::scan(
         request,
         deadline,
         &workspace.root,
@@ -208,6 +215,13 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
         routes.as_mut(),
         &mut response,
     ) || capped;
+    if request.include_handler_locations
+        && let Some(reason) =
+            handlers::resolve(&request.repo, generation.id, &mut response.facts, deadline)
+    {
+        note(&mut response.partial_reasons, reason, None);
+        incomplete_scan = true;
+    }
     response.freshness = if revision_changed || response.stale_files > 0 {
         if request.strict {
             if revision_changed {

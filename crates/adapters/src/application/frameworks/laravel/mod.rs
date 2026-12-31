@@ -30,6 +30,21 @@ impl AppAdapter for Laravel {
         }
     }
 
+    fn categories(&self) -> &'static [crate::application::AppCategory] {
+        use crate::application::AppCategory::*;
+        &[
+            BladeComponent,
+            EloquentAttribute,
+            EloquentCast,
+            EloquentModel,
+            EloquentRelation,
+            EloquentScope,
+            View,
+            ViewParameter,
+            ViewReference,
+        ]
+    }
+
     fn supports(&self, path: &str) -> bool {
         path.ends_with(".php")
     }
