@@ -12,7 +12,7 @@ fn text(value: &serde_json::Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn searched(repo: &Path, name: &str) -> BTreeSet<Edge> {
+pub(super) fn searched(repo: &Path, name: &str) -> BTreeSet<Edge> {
     let report = json(repo, &["callers", name]);
     let mut found = BTreeSet::new();
     for group in report["results"].as_array().expect("results") {
@@ -46,7 +46,7 @@ fn graphed(repo: &Path, name: &str) -> BTreeSet<Edge> {
 }
 
 /// `callers` and the graph both show exactly these links.
-fn assert_links(repo: &TempDir, name: &str, expected: &[(&str, &str, &str)]) {
+pub(super) fn assert_links(repo: &TempDir, name: &str, expected: &[(&str, &str, &str)]) {
     let expected: BTreeSet<Edge> = expected
         .iter()
         .map(|(caller, path, certainty)| {
@@ -58,11 +58,11 @@ fn assert_links(repo: &TempDir, name: &str, expected: &[(&str, &str, &str)]) {
     assert_eq!(graphed(repo.path(), name), expected, "graph {name}");
 }
 
-const MANIFEST: (&str, &str) = (
+pub(super) const MANIFEST: (&str, &str) = (
     "Cargo.toml",
     "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
 );
-const GO: &str = "pub fn go() {}\n";
+pub(super) const GO: &str = "pub fn go() {}\n";
 
 #[test]
 fn super_self_and_crate_start_where_they_are_written() {
@@ -263,39 +263,5 @@ fn an_inline_body_is_the_module_even_beside_a_file_of_its_name() {
             ("one", "src/lib.rs", "inferred"),
             ("two", "tests/all.rs", "inferred"),
         ],
-    );
-}
-
-#[test]
-fn a_use_that_can_hide_a_child_module_leaves_the_call_unproven() {
-    let repo = indexed(&[
-        MANIFEST,
-        ("src/lib.rs", "pub mod a;\npub mod run;\npub mod same;\n"),
-        ("src/a.rs", GO),
-        (
-            "src/run.rs",
-            "mod util;\npub fn hidden() { use crate::a as util; util::go(); }\n",
-        ),
-        ("src/run/util.rs", GO),
-        (
-            "src/same.rs",
-            "mod parse;\nuse parse::parse;\npub fn kept() { parse(); parse::go(); }\n",
-        ),
-        ("src/same/parse.rs", "pub fn parse() {}\npub fn go() {}\n"),
-    ]);
-    for edge in searched(repo.path(), "go").union(&graphed(repo.path(), "go")) {
-        let proven = edge.2 == "inferred";
-        assert_eq!(proven, edge.0 == "kept", "{edge:?}");
-        assert!(!proven || edge.1 == "src/same/parse.rs", "{edge:?}");
-    }
-    assert!(
-        searched(repo.path(), "go")
-            .iter()
-            .any(|edge| edge.0 == "kept")
-    );
-    assert!(
-        searched(repo.path(), "go")
-            .iter()
-            .any(|edge| edge.0 == "hidden")
     );
 }
