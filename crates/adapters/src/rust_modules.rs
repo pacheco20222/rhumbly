@@ -5,8 +5,11 @@
 //! order. Search and the graph both decide call links here, so they cannot disagree.
 
 use crate::cargo_paths::{Called, CrateMap};
-use rhumbly_core::SymbolKind;
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc};
+
+mod facts;
+mod layout;
+pub use facts::{Definition, FileFacts, UseRow, is_free};
 
 /// `use` bindings followed to reach one module.
 const USE_DEPTH: usize = 3;
@@ -15,97 +18,11 @@ const PRIMITIVES: &[&str] = &[
     "u32", "u64", "u128", "usize",
 ];
 const STANDARD_CRATES: &[&str] = &["std", "core", "alloc"];
-/// Folders whose own `.rs` files are each a crate of their own.
-const TARGET_FOLDERS: &[&str] = &["src/bin", "tests", "examples", "benches"];
-
-/// One name that a `use` declaration binds; a glob has no local name.
-pub struct UseRow {
-    pub local: Option<String>,
-    pub imported: String,
-    /// The path before the imported name, as `a::b`.
-    pub module: String,
-    pub start: u64,
-}
-
-/// What path resolution needs to know about one file.
-#[derive(Default)]
-pub struct FileFacts {
-    /// Modules by name and byte range, both declarations and inline bodies.
-    pub modules: Vec<(String, u64, u64)>,
-    /// Definitions that a module path can name, by name and start byte.
-    pub free: Vec<(String, u64)>,
-    pub uses: Vec<UseRow>,
-}
-
-/// A definition as resolution reads it: kind, name, container and byte range.
-pub type Definition<'a> = (SymbolKind, &'a str, Option<&'a str>, u64, u64);
-
-/// Whether a module path can name a definition of this kind.
-pub fn is_free(kind: SymbolKind) -> bool {
-    matches!(
-        kind,
-        SymbolKind::Function | SymbolKind::Struct | SymbolKind::Macro
-    )
-}
-
 /// Whether the last segment names a type, as in `Vec::new()` or `u8::from()`.
 pub fn is_type_path(qualifier: &str) -> bool {
     qualifier.rsplit('.').next().is_some_and(|last| {
         last.starts_with(|first: char| first.is_uppercase()) || PRIMITIVES.contains(&last)
     })
-}
-
-impl FileFacts {
-    pub fn new<'a>(
-        definitions: impl Iterator<Item = Definition<'a>> + Clone,
-        uses: Vec<UseRow>,
-    ) -> Self {
-        let mut facts = Self {
-            uses,
-            ..Self::default()
-        };
-        facts.modules = definitions
-            .clone()
-            .filter(|definition| definition.0 == SymbolKind::Module)
-            .map(|(_, name, _, start, end)| (name.to_owned(), start, end))
-            .collect();
-        // A definition inside a function has no path, so its container is more than modules.
-        facts.free = definitions
-            .filter(|(kind, _, container, start, _)| {
-                is_free(*kind) && container.unwrap_or("") == facts.inline_at(*start).join(".")
-            })
-            .map(|(_, name, _, start, _)| (name.to_owned(), start))
-            .collect();
-        facts
-    }
-
-    /// Whether this file writes anything inside the module.
-    fn has_body(&self, inline: &[String]) -> bool {
-        let inside = |start: u64| self.inline_at(start).starts_with(inline);
-        self.modules.iter().any(|(_, start, _)| inside(*start))
-            || self.free.iter().any(|(_, start)| inside(*start))
-            || self.uses.iter().any(|row| inside(row.start))
-    }
-
-    /// The start bytes of the definitions of `name` in one inline module.
-    pub fn starts(&self, inline: &[String], name: &str) -> Vec<u64> {
-        self.free
-            .iter()
-            .filter(|(found, start)| found == name && self.inline_at(*start) == inline)
-            .map(|(_, start)| *start)
-            .collect()
-    }
-
-    /// The inline modules around a byte of the file, outermost first.
-    pub fn inline_at(&self, offset: u64) -> Vec<String> {
-        let mut around: Vec<_> = self
-            .modules
-            .iter()
-            .filter(|(_, start, end)| *start < offset && offset < *end)
-            .collect();
-        around.sort_by_key(|(_, start, _)| *start);
-        around.iter().map(|(name, _, _)| name.clone()).collect()
-    }
 }
 
 /// The published files that resolution reads.
@@ -160,7 +77,7 @@ impl<'a, S: Sources> Resolver<'a, S> {
     pub fn reach(&mut self, place: &Place<'_>, qualifier: &str, name: &str) -> Reach {
         let here = self.module_of(place);
         let segments: Vec<&str> = qualifier.split('.').collect();
-        match self.walk(&here, &segments, USE_DEPTH) {
+        match self.walk(&here, &segments, Some(place.offset), USE_DEPTH) {
             Walk::Outside => Reach::Nothing,
             _ if is_type_path(qualifier) => Reach::ByName,
             Walk::Unknown => Reach::ByName,
@@ -175,7 +92,8 @@ impl<'a, S: Sources> Resolver<'a, S> {
         }
     }
 
-    fn walk(&mut self, here: &Module, segments: &[&str], depth: usize) -> Walk {
+    /// Follows a path written in `here`, at byte `at` of its file when that is known.
+    fn walk(&mut self, here: &Module, segments: &[&str], at: Option<u64>, depth: usize) -> Walk {
         let Some((&head, mut rest)) = segments.split_first() else {
             return Walk::At(here.clone(), false);
         };
@@ -190,7 +108,7 @@ impl<'a, S: Sources> Resolver<'a, S> {
                 }
                 above.map(|module| Walk::At(module, false))
             }
-            _ => Some(self.head(here, head, depth)),
+            _ => Some(self.head(here, head, at, depth)),
         };
         let mut found = start.unwrap_or(Walk::Unknown);
         for segment in rest {
@@ -199,22 +117,24 @@ impl<'a, S: Sources> Resolver<'a, S> {
             };
             found = match self.child(&module, segment) {
                 Some(child) => Walk::At(child, imported),
-                None => self.bound(&module, segment, depth).unwrap_or(Walk::Unknown),
+                None => self
+                    .bound(&module, segment, None, depth)
+                    .unwrap_or(Walk::Unknown),
             };
         }
         found
     }
 
     /// The first segment of a path without `crate`, `self` or `super`.
-    fn head(&mut self, here: &Module, name: &str, depth: usize) -> Walk {
+    fn head(&mut self, here: &Module, name: &str, at: Option<u64>, depth: usize) -> Walk {
         if let Some(child) = self.child(here, name) {
-            return if self.shadowed(here, name, &child, depth) {
+            return if self.hidden(here, name, &child, at, depth) {
                 Walk::Unknown
             } else {
                 Walk::At(child, false)
             };
         }
-        if let Some(found) = self.bound(here, name, depth) {
+        if let Some(found) = self.bound(here, name, at, depth) {
             return found;
         }
         match self.crates.called(&here.file, name) {
@@ -227,69 +147,87 @@ impl<'a, S: Sources> Resolver<'a, S> {
         }
     }
 
-    /// Whether a `use` can hide the child module `name`. Rust allows both only when the `use` is
-    /// inside a function, or when it binds a function, which a path cannot continue through.
-    fn shadowed(&mut self, here: &Module, name: &str, child: &Module, depth: usize) -> bool {
-        self.used(here, name).iter().any(|path| {
-            let mut segments: Vec<&str> = path.split("::").collect();
-            let imported = segments.pop().unwrap_or(name);
-            let Walk::At(source, _) = self.walk_past(here, &segments, name, child, depth) else {
+    /// Whether a `use` in the function around `at` can hide the child module `name`. Outside
+    /// functions, Rust rejects a second module of that name and prefers the child to a glob.
+    fn hidden(
+        &mut self,
+        here: &Module,
+        name: &str,
+        child: &Module,
+        at: Option<u64>,
+        depth: usize,
+    ) -> bool {
+        let facts = self.sources.facts(&here.file);
+        let inside = |row: &&UseRow| facts.in_function(row) && facts.applies(row, at);
+        facts.uses.iter().filter(inside).any(|row| {
+            let glob = row.local.is_none();
+            // The names of an enum's variants hide no module.
+            if !glob && row.local.as_deref() != Some(name)
+                || glob && is_type_path(&row.module.replace("::", "."))
+            {
+                return false;
+            }
+            let segments: Vec<&str> = row.module.split("::").collect();
+            let Some(depth) = depth.checked_sub(1) else {
                 return true;
             };
+            let Walk::At(source, _) = self.walk(here, &segments, Some(row.start), depth) else {
+                return true;
+            };
+            let imported = if glob { name } else { row.imported.as_str() };
             self.child(&source, imported).as_ref() != Some(child)
-                && !self.defines(&source, imported)
+                && self.may_hold_module(&source, imported, glob)
         })
     }
 
-    /// Walks the path of a `use` that binds `name`, where `name` itself means the child module.
-    fn walk_past(
-        &mut self,
-        here: &Module,
-        segments: &[&str],
-        name: &str,
-        child: &Module,
-        depth: usize,
-    ) -> Walk {
-        match (segments.split_first(), depth.checked_sub(1)) {
-            (Some((head, rest)), Some(depth)) if *head == name => {
-                let path: Vec<&str> = std::iter::once("self")
-                    .chain(rest.iter().copied())
-                    .collect();
-                self.walk(child, &path, depth)
-            }
-            (_, Some(depth)) => self.walk(here, segments, depth),
-            (_, None) => Walk::Unknown,
-        }
+    /// Whether `name` in `module` can be a module rather than only a function or nothing.
+    fn may_hold_module(&mut self, module: &Module, name: &str, glob: bool) -> bool {
+        let facts = self.sources.facts(&module.file);
+        let passes_on = facts.uses.iter().any(|row| {
+            (row.local.is_none() || row.local.as_deref() == Some(name))
+                && facts.applies(row, None)
+                && facts.inline_at(row.start) == module.inline
+        });
+        facts.declarations(&module.inline, name) > 0
+            || passes_on
+            || !glob && !self.defines(module, name)
     }
 
     /// The module that a `use` in `module` binds to `name`. None without such a `use`.
-    fn bound(&mut self, module: &Module, name: &str, depth: usize) -> Option<Walk> {
-        let paths = self.used(module, name);
+    fn bound(
+        &mut self,
+        module: &Module,
+        name: &str,
+        at: Option<u64>,
+        depth: usize,
+    ) -> Option<Walk> {
+        let paths = self.used(module, name, at);
         let mut paths = paths.iter();
         let (first, second) = (paths.next()?, paths.next());
         let Some(depth) = depth.checked_sub(1).filter(|_| second.is_none()) else {
             return Some(Walk::Unknown);
         };
-        let segments: Vec<&str> = first.split("::").collect();
+        let segments: Vec<&str> = first.0.split("::").collect();
         // `use name::..` starts at a crate or child, never at the binding itself.
         if segments == [name] {
             return None;
         }
-        Some(match self.walk(module, &segments, depth) {
+        Some(match self.walk(module, &segments, Some(*first.1), depth) {
             Walk::At(found, _) => Walk::At(found, true),
             other => other,
         })
     }
 
-    /// The whole paths that the `use` declarations of `module` bind to `name`.
-    fn used(&mut self, module: &Module, name: &str) -> BTreeSet<String> {
+    /// The whole paths that `use` declarations bind to `name` at byte `at` of `module`, or in the
+    /// whole module without `at`, each with the start of its declaration.
+    fn used(&mut self, module: &Module, name: &str, at: Option<u64>) -> BTreeMap<String, u64> {
         let facts = self.sources.facts(&module.file);
         facts
             .uses
             .iter()
-            .filter(|row| row.local.as_deref() == Some(name))
+            .filter(|row| row.local.as_deref() == Some(name) && facts.applies(row, at))
             .filter(|row| facts.inline_at(row.start) == module.inline)
-            .map(|row| format!("{}::{}", row.module, row.imported))
+            .map(|row| (format!("{}::{}", row.module, row.imported), row.start))
             .collect()
     }
 
@@ -298,12 +236,12 @@ impl<'a, S: Sources> Resolver<'a, S> {
         if self.defines(&module, name) {
             return Reach::Defined { module, imported };
         }
-        let paths = self.used(&module, name);
-        if let Some(path) = paths.first() {
+        let paths = self.used(&module, name, None);
+        if let Some((path, start)) = paths.first_key_value() {
             let mut segments: Vec<&str> = path.split("::").collect();
             // A re-export under another name cannot be listed under this one.
             let same = paths.len() == 1 && segments.pop() == Some(name);
-            return match self.walk(&module, &segments, USE_DEPTH) {
+            return match self.walk(&module, &segments, Some(*start), USE_DEPTH) {
                 Walk::At(target, _) if same && self.defines(&target, name) => Reach::Defined {
                     module: target,
                     imported: true,
@@ -329,11 +267,7 @@ impl<'a, S: Sources> Resolver<'a, S> {
         let mut inline = module.inline.clone();
         inline.push(name.to_owned());
         let facts = self.sources.facts(&module.file);
-        let declared = facts
-            .modules
-            .iter()
-            .filter(|(found, start, _)| found == name && facts.inline_at(*start) == module.inline)
-            .count();
+        let declared = facts.declarations(&module.inline, name);
         if declared == 0 {
             return None;
         }
@@ -358,110 +292,6 @@ impl<'a, S: Sources> Resolver<'a, S> {
             (Some(file), None) => Some(top(file)),
             _ => None,
         }
-    }
-
-    fn parent(&mut self, module: &Module) -> Option<Module> {
-        if !module.inline.is_empty() {
-            let mut parent = module.clone();
-            parent.inline.pop();
-            return Some(parent);
-        }
-        if self.is_target_root(&module.file) {
-            return None;
-        }
-        let (folder, file) = split(&module.file);
-        let (folder, name) = match file {
-            "mod.rs" => {
-                let (above, name) = split(folder);
-                (above, name)
-            }
-            _ => (folder, file.trim_end_matches(".rs")),
-        };
-        self.owner(folder, name).map(top)
-    }
-
-    /// The file that declares `mod child;` for a file in `folder`. A `#[path]` elsewhere can
-    /// make any other neighbour the wrong parent.
-    fn owner(&mut self, folder: &str, child: &str) -> Option<String> {
-        let beside = (!folder.is_empty()).then(|| format!("{folder}.rs"));
-        let found: Vec<String> = ["mod.rs", "lib.rs", "main.rs"]
-            .iter()
-            .map(|file| join(folder, file))
-            .chain(beside)
-            .filter(|file| self.sources.exists(file))
-            .collect();
-        found.into_iter().find(|file| {
-            let facts = self.sources.facts(file);
-            facts.modules.iter().any(|(name, _, _)| name == child)
-        })
-    }
-
-    /// The folder of the package that holds `file`.
-    fn package<'f>(&self, file: &'f str) -> (String, &'f str) {
-        let folder = self
-            .crates
-            .folder(file)
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                file.rsplit_once("src/").map_or(String::new(), |(root, _)| {
-                    root.trim_end_matches('/').to_owned()
-                })
-            });
-        let relative = file
-            .strip_prefix(&folder)
-            .map_or(file, |rest| rest.trim_start_matches('/'));
-        (folder, relative)
-    }
-
-    fn is_target_root(&self, file: &str) -> bool {
-        let (_, relative) = self.package(file);
-        let (folder, name) = split(relative);
-        matches!(relative, "src/lib.rs" | "src/main.rs" | "build.rs")
-            || TARGET_FOLDERS.contains(&folder)
-            || name == "main.rs" && TARGET_FOLDERS.contains(&split(folder).0)
-    }
-
-    /// Where the child modules of `file` live.
-    fn module_folder(&self, file: &str) -> String {
-        let (folder, name) = split(file);
-        if matches!(name, "mod.rs" | "lib.rs" | "main.rs") || self.is_target_root(file) {
-            folder.to_owned()
-        } else {
-            join(folder, name.trim_end_matches(".rs"))
-        }
-    }
-
-    /// The root of the crate that `file` is compiled into.
-    fn root(&mut self, file: &str) -> Option<String> {
-        if self.is_target_root(file) {
-            return Some(file.to_owned());
-        }
-        let (package, relative) = self.package(file);
-        let inside = TARGET_FOLDERS.iter().find_map(|folder| {
-            let rest = relative.strip_prefix(folder)?.strip_prefix('/')?;
-            Some((*folder, rest.split_once('/')?.0))
-        });
-        if let Some((folder, target)) = inside {
-            let root = join(&package, &format!("{folder}/{target}/main.rs"));
-            return self.sources.exists(&root).then_some(root);
-        }
-        let (folder, _) = split(relative);
-        let top_module = relative
-            .strip_prefix("src/")
-            .and_then(|rest| rest.split(['/', '.']).next());
-        match top_module {
-            Some(name) if !folder.is_empty() => self
-                .owner(&join(&package, "src"), name)
-                .or_else(|| self.library(&package)),
-            _ => self.library(&package),
-        }
-    }
-
-    fn library(&mut self, package: &str) -> Option<String> {
-        ["src/lib.rs", "src/main.rs", "lib.rs", "main.rs"]
-            .iter()
-            .map(|file| join(package, file))
-            .find(|file| self.sources.exists(file))
     }
 }
 

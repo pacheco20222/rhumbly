@@ -18,5 +18,7 @@ mod repository;
 mod resolution;
 #[path = "missing_callers/rust_modules.rs"]
 mod rust_modules;
+#[path = "missing_callers/scoped_use.rs"]
+mod scoped_use;
 #[path = "missing_callers/support.rs"]
 mod support;
