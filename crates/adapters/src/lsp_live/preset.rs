@@ -117,6 +117,7 @@ impl LspServerPreset {
                 "GOCACHE",
                 "DOTNET_ROOT",
                 "NUGET_PACKAGES",
+                "DirectoryBuildPropsPath",
                 "NODE_PATH",
                 "VIRTUAL_ENV",
                 "XDG_CACHE_HOME",

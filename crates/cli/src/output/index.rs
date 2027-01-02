@@ -1,4 +1,4 @@
-use super::{Output, escaped, escaped_path, short_revision};
+use super::{Output, escaped, escaped_path, nonzero, short_revision};
 use rhumbly_core::{ExtractionCounts, Revision};
 use rhumbly_index::{GenerationId, IndexReport, ScipImportReport, SkipCounts, semantic};
 use serde::Serialize;
@@ -37,33 +37,50 @@ impl<W: Write> Output<W> {
 
 fn compact(report: &IndexReport, scip: Option<&ScipImportReport>) -> String {
     // Keep the count labels in sync with the JSON extraction fields.
+    let skipped = &report.skipped;
+    let extraction = &report.extraction;
+    let counts = nonzero(&[
+        (report.oversized as u64, "oversized"),
+        (
+            (skipped.symlinks + skipped.invalid_paths + skipped.secrets + skipped.unreadable)
+                as u64,
+            "skipped",
+        ),
+        (skipped.ignore_errors as u64, "ignore errors"),
+        (
+            (report.unreadable + skipped.unreadable) as u64,
+            "unreadable",
+        ),
+        (report.changed_during_index as u64, "changed during index"),
+        (skipped.too_deep as u64, "too deep"),
+        (extraction.extracted as u64, "extracted"),
+        (extraction.extraction_cached as u64, "cached"),
+        (extraction.extraction_partial as u64, "partial"),
+        (extraction.extraction_failed as u64, "failed"),
+        (extraction.extraction_timeout as u64, "timed out"),
+        (extraction.extraction_skipped as u64, "extraction skipped"),
+        (
+            extraction.extraction_skipped_large as u64,
+            "extraction skipped large",
+        ),
+        (
+            extraction.extraction_skipped_symbols as u64,
+            "skipped symbols",
+        ),
+        (extraction.new_symbols as u64, "new_symbols"),
+        (
+            extraction.extraction_skipped_references as u64,
+            "skipped references",
+        ),
+        (extraction.dynamic_calls as u64, "dynamic_calls"),
+        (extraction.unsupported_calls as u64, "unsupported_calls"),
+        (extraction.new_references as u64, "new_references"),
+    ]);
     let mut line = format!(
-        "index: generation {}  rev {}  {} files  {} oversized  {} skipped  {} ignore errors  {} unreadable  {} changed during index  {} too deep  {} extracted  {} cached  {} partial  {} failed  {} timed out  {} extraction skipped  {} extraction skipped large  {} skipped symbols  {} new_symbols  {} skipped references  {} dynamic_calls  {} unsupported_calls  {} new_references  {} ms",
+        "index: generation {}  rev {}  {} files{counts}  {} ms",
         report.generation,
         short_revision(report.revision.as_ref()),
         report.files_indexed,
-        report.oversized,
-        report.skipped.symlinks
-            + report.skipped.invalid_paths
-            + report.skipped.secrets
-            + report.skipped.unreadable,
-        report.skipped.ignore_errors,
-        report.unreadable + report.skipped.unreadable,
-        report.changed_during_index,
-        report.skipped.too_deep,
-        report.extraction.extracted,
-        report.extraction.extraction_cached,
-        report.extraction.extraction_partial,
-        report.extraction.extraction_failed,
-        report.extraction.extraction_timeout,
-        report.extraction.extraction_skipped,
-        report.extraction.extraction_skipped_large,
-        report.extraction.extraction_skipped_symbols,
-        report.extraction.new_symbols,
-        report.extraction.extraction_skipped_references,
-        report.extraction.dynamic_calls,
-        report.extraction.unsupported_calls,
-        report.extraction.new_references,
         report.elapsed_ms,
     );
     if let Some(scip) = scip {

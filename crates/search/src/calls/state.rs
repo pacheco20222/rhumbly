@@ -10,7 +10,7 @@ use crate::{
     deadline::Deadline,
     symbols::{SymbolHit, missing_in_scope, partial_in_scope},
 };
-use rhumbly_core::Freshness;
+use rhumbly_core::{Freshness, SymbolKind};
 use rhumbly_store::{CallReference, CallSnapshot, StoreError};
 use rhumbly_workspace::WalkedFile;
 use std::{collections::BTreeSet, path::PathBuf};
@@ -33,8 +33,11 @@ pub(super) struct State<'a, 'db> {
     pub(super) text_matches: Vec<TextReference>,
     pub(super) base_declarations: BaseDeclarations,
     pub(super) unlinked: Unlinked,
+    /// The queried name is a type that no call reaches.
+    pub(super) uncalled_type: Option<SymbolKind>,
     pub(super) omitted_paths: usize,
     lookup_bytes: usize,
+    pub(super) worktree: Option<crate::WorktreeCheck>,
     pub(super) overlay: Option<&'a crate::impact::overlay::Overlay>,
     pub(super) worktree_scope: Option<&'a [WalkedFile]>,
 }
@@ -60,8 +63,10 @@ impl<'a, 'db> State<'a, 'db> {
             text_matches: Vec::new(),
             base_declarations: BaseDeclarations::default(),
             unlinked: Unlinked::default(),
+            uncalled_type: None,
             omitted_paths: 0,
             lookup_bytes: 0,
+            worktree: None,
             overlay: None,
             worktree_scope: None,
         }
@@ -170,7 +175,10 @@ impl State<'_, '_> {
     /// extractions, changed files and invalid index rows.
     fn is_partial(&self, missing: usize) -> bool {
         let skipped = &self.ground.files.skipped;
-        missing > 0
+        self.worktree
+            .as_ref()
+            .is_some_and(|check| check.freshness(Freshness::Fresh) != Freshness::Fresh)
+            || missing > 0
             || partial_in_scope(&self.snapshot.coverage, self.request.language) > 0
             || skipped.stale_files > 0
             || skipped.invalid_index_entries > 0
@@ -210,20 +218,32 @@ impl State<'_, '_> {
         if let Some(reason) = self.pack.reason {
             self.reasons.insert(reason.as_str());
         }
+        let calls_not_linked = self.calls_not_linked(uncounted);
         let unlinked_calls = self.unlinked_calls(uncounted);
-        let nothing_found =
-            roots.is_empty() && !matches!(results, CallResults::Refs(_) | CallResults::Path(_));
+        let nothing_found = roots.is_empty()
+            && self.uncalled_type.is_none()
+            && !matches!(results, CallResults::Refs(_) | CallResults::Path(_));
         if nothing_found && !partial && self.reasons.is_empty() {
             return Err(SearchError::NoCallDefinition);
         }
+        let freshness = if self.ground.files.skipped.stale_files > 0 {
+            Freshness::Stale
+        } else if partial {
+            Freshness::Partial
+        } else {
+            Freshness::Fresh
+        };
         Ok(CallReport {
             generation: self.snapshot.generation.id,
             revision: self.snapshot.generation.revision.clone(),
-            freshness: if partial {
-                Freshness::Partial
-            } else {
-                Freshness::Fresh
-            },
+            freshness: self
+                .worktree
+                .as_ref()
+                .map_or(freshness, |check| check.freshness(freshness)),
+            worktree_notice: self
+                .worktree
+                .as_ref()
+                .and_then(crate::WorktreeCheck::notice),
             roots: roots.into_iter().map(|(_, hit)| hit).collect(),
             results,
             coverage: self.snapshot.coverage.clone(),
@@ -235,6 +255,8 @@ impl State<'_, '_> {
             text_matches: self.text_matches,
             base_declarations: self.base_declarations,
             unlinked_calls,
+            calls_not_linked,
+            uncalled_type: self.uncalled_type,
             omitted_results: self.pack.omitted + self.pack.cut_targets + self.pack.cut_roots,
             cut_targets: self.pack.cut_targets,
             cut_roots: self.pack.cut_roots,

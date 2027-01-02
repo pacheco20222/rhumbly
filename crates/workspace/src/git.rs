@@ -13,11 +13,13 @@ use std::{
     time::SystemTime,
 };
 
+mod changed;
 mod hunks;
 mod line_endings;
 mod revision;
 mod status;
 mod tree;
+pub use changed::{ChangedFiles, changed_since};
 pub use hunks::line_hunks;
 pub use line_endings::{WorktreeComparer, WorktreeContent, lf_line_endings};
 pub use status::{GitStatus, GitStatusPath, status};
@@ -219,8 +221,8 @@ pub struct BaseFiles {
     pub blobs: BTreeMap<RelativePath, BlobId>,
     pub gitlinks: BTreeSet<RelativePath>,
     pub has_gitlinks: bool,
-    /// The tree has symlinks, which are not listed.
-    pub has_links: bool,
+    /// Symlinks, whose blobs hold the target text.
+    pub links: BTreeMap<RelativePath, BlobId>,
     pub truncation: BTreeSet<&'static str>,
     pub incomplete: bool,
 }

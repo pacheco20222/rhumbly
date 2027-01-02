@@ -114,7 +114,7 @@ fn edited_file_is_stale_excluded_and_strict_refuses() {
     fs::write(workspace.path().join("a.txt"), b"needle edited\n").expect("edit");
 
     let report = run(workspace.path(), &request("needle", SearchMode::Literal));
-    assert_eq!(report.freshness, Freshness::Partial);
+    assert_eq!(report.freshness, Freshness::Stale);
     assert_eq!(report.skipped.stale_files, 1);
     assert_eq!(report.skipped.stale_paths[0].as_str(), "a.txt");
     assert_eq!(report.hits.len(), 1);

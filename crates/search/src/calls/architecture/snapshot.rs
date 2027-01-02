@@ -4,7 +4,7 @@ use crate::{
 };
 use rhumbly_core::Freshness;
 use rhumbly_store::{CallSnapshot, StoreError};
-use rhumbly_workspace::{WalkLimits, Workspace, WorkspaceError, git::BaseTree, walk_until};
+use rhumbly_workspace::{Workspace, git::BaseTree};
 
 const VERIFY_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -23,13 +23,16 @@ pub(super) fn run(
     }
     if snapshot.generation.file_count > FILE_CAP {
         report.truncation.note("file_cap");
+        report.worktree_notice = crate::WorktreeCheck::incomplete().notice();
         report.freshness = if workspace.revision == snapshot.generation.revision {
             Freshness::Partial
         } else {
             Freshness::Stale
         };
     } else {
-        if let Err(error) = check_freshness(workspace, snapshot, deadline, &mut report) {
+        if let Err(error) =
+            check_freshness(workspace, snapshot, request.strict, deadline, &mut report)
+        {
             return Ok(Err(error.into()));
         }
         if !request.strict
@@ -72,50 +75,37 @@ fn check_revision(
 fn check_freshness(
     workspace: &Workspace,
     snapshot: &CallSnapshot<'_>,
+    strict: bool,
     deadline: Deadline,
     report: &mut ArchitectureReport,
-) -> Result<(), WorkspaceError> {
+) -> Result<(), SearchError> {
     for counts in snapshot.coverage.values() {
         report.coverage.missing_extractions += counts.missing();
         report.coverage.partial_extractions += counts.partial + counts.failed;
     }
-    report.freshness = if workspace.revision != snapshot.generation.revision {
+    let drift = crate::WorktreeCheck::compare(
+        workspace,
+        &snapshot.generation,
+        &snapshot.files,
+        deadline.remaining(),
+        |_| true,
+    );
+    drift.enforce(strict)?;
+    report.worktree_notice = drift.notice();
+    report.freshness = drift.freshness(if workspace.revision != snapshot.generation.revision {
         Freshness::Stale
     } else {
         Freshness::Partial
-    };
-    let limits = WalkLimits {
-        max_files: FILE_CAP as usize,
-        ..WalkLimits::default()
-    };
-    let walked = match walk_until(workspace, &limits, || deadline.expired()) {
-        Ok(Some(walked)) => walked,
-        Ok(None) => {
-            report.truncation.note("query_timeout");
-            return Ok(());
-        }
-        Err(WorkspaceError::TooManyFiles(_)) => {
-            report.truncation.note("file_cap");
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
-    if walked.files.len() != snapshot.files.len()
-        || walked
-            .files
-            .iter()
-            .zip(&snapshot.files)
-            .any(|(a, b)| a.path != b.path)
-    {
-        report.freshness = Freshness::Stale;
-    }
-    verify(workspace, snapshot, deadline, report);
-    if walked.skipped.unreadable + walked.skipped.ignore_errors + walked.skipped.too_deep > 0 {
-        report.coverage.workspace_checked = false;
-        report.truncation.note("workspace_coverage");
-        if report.freshness == Freshness::Fresh {
-            report.freshness = Freshness::Partial;
-        }
+    });
+    if drift.complete() && report.freshness != Freshness::Stale {
+        // Preserve architecture's stronger verification of the published source bytes.
+        verify(workspace, snapshot, deadline, report);
+    } else if !drift.complete() {
+        report.truncation.note(if deadline.expired() {
+            "query_timeout"
+        } else {
+            "workspace_coverage"
+        });
     }
     Ok(())
 }

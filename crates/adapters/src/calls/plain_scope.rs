@@ -264,7 +264,9 @@ pub(crate) fn is_plain_call(language: Language, call: Node<'_>, name: Node<'_>) 
             callee == name || callee.child_by_field_name("function") == Some(name)
         }),
         Language::Php => call.kind() == "function_call_expression" && callee == Some(name),
-        Language::TypeScript | Language::JavaScript => call.kind() == "call_expression",
+        Language::TypeScript | Language::JavaScript => {
+            call.kind() == "call_expression" || super::is_jsx_element(call)
+        }
         Language::Python | Language::Go => true,
         Language::CSharp => false,
     }

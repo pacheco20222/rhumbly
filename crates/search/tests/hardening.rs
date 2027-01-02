@@ -57,7 +57,7 @@ fn stale_path_candidates_are_excluded_and_strict_refuses() {
 
     let mut query = request(".rs", SearchMode::Path);
     let report = run(workspace.path(), &query);
-    assert_eq!(report.freshness, Freshness::Partial);
+    assert_eq!(report.freshness, Freshness::Stale);
     assert_eq!(report.skipped.stale_files, 2);
     assert!(report.hits.is_empty());
 
@@ -83,7 +83,7 @@ fn path_search_excludes_files_under_a_parent_replaced_with_a_symlink() {
     let mut query = request("source.rs", SearchMode::Path);
     let report = run(workspace.path(), &query);
 
-    assert_eq!(report.freshness, Freshness::Partial);
+    assert_eq!(report.freshness, Freshness::Stale);
     assert_eq!(report.skipped.stale_files, 1);
     assert!(report.hits.is_empty());
 
@@ -127,4 +127,25 @@ fn matches_inside_a_multibyte_character_are_skipped_and_counted() {
         }
         Err(error) => unreachable!("unexpected {error}"),
     }
+}
+
+#[test]
+fn an_expired_freshness_check_cannot_report_fresh_or_pass_strict() {
+    let workspace = indexed(&[("a.txt", b"needle\n")]);
+    let mut query = request("needle", SearchMode::Literal);
+    query.timeout = std::time::Duration::ZERO;
+
+    let report = run(workspace.path(), &query);
+    assert_eq!(report.freshness, Freshness::Partial);
+    assert!(
+        report
+            .worktree_notice
+            .is_some_and(|notice| notice.contains("freshness check was incomplete"))
+    );
+
+    query.strict = true;
+    assert!(matches!(
+        search(workspace.path(), &query),
+        Err(SearchError::FreshnessUnverified)
+    ));
 }

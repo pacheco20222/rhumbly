@@ -89,7 +89,7 @@ fn one_file_that_was_not_fully_parsed_is_named() {
     for args in COMMANDS {
         let footer = footer(repo.path(), args);
         assert!(
-            footer.contains(" partial  not fully parsed: rust 1 of 2 files partly (broken.rs)"),
+            footer.contains(" partial  not fully parsed: rust 1 of 2 files partly (broken.rs); see `rhumbly status --coverage`"),
             "{args:?}: {footer}"
         );
         assert_eq!(footer.matches("partial").count(), 1, "{args:?}: {footer}");
@@ -101,14 +101,15 @@ fn many_files_are_counted_by_language_and_not_listed() {
     let repo = damaged();
     for args in COMMANDS {
         let footer = footer(repo.path(), args);
-        // Calls link within the language of the definition.
+        // Only the language of the definition can hide a result about it. `refs` and `path` look up names
+        // without a definition, so every language can.
         let others = match args[0] {
-            "callers" | "callees" => "",
-            _ => ", javascript 1 of 1 files not at all (bundle.js)",
+            "refs" | "path" => ", javascript 1 of 1 files not at all (bundle.js)",
+            _ => "",
         };
         assert!(
             footer.ends_with(&format!(
-                "  not fully parsed: php 8 of 9 files partly{others}"
+                "  not fully parsed: php 8 of 9 files partly{others}; see `rhumbly status --coverage`"
             )),
             "{args:?}: {footer}"
         );
@@ -137,7 +138,7 @@ fn calls_say_when_only_other_languages_are_incomplete() {
         ("good.php", "<?php\nfunction alpha() {}\n"),
         ("torn.rs", "fn torn( {\n"),
     ]);
-    for command in ["callers", "callees"] {
+    for command in ["symbol", "callers", "callees"] {
         let footer = footer(repo.path(), &[command, "alpha"]);
         assert!(
             footer.ends_with(" partial  php fully parsed, other languages not"),
@@ -165,16 +166,14 @@ fn a_scope_without_any_source_file_says_so() {
 }
 
 #[test]
-fn a_changed_file_is_still_named() {
+fn a_changed_file_marks_the_report_stale() {
     let repo = repo(&[("lib.rs", "fn alpha() {}\n")]);
     fs::write(repo.path().join("lib.rs"), "fn alpha() { }\n").expect("change source");
     for command in ["symbol", "callers"] {
-        let footer = footer(repo.path(), &[command, "alpha"]);
-        assert!(footer.contains(" partial  "), "{command}: {footer}");
-        assert!(
-            footer.contains("changed since indexing: 1 files (lib.rs)"),
-            "{command}: {footer}"
-        );
+        let (text, warning) = run(repo.path(), &[command, "alpha"]);
+        assert!(text.starts_with("index is behind the worktree: 0 added, 1 modified, 0 deleted"));
+        assert!(text.lines().last().expect("footer").contains(" stale"));
+        assert!(warning.is_empty(), "{command}: {warning}");
     }
 }
 
@@ -185,5 +184,25 @@ fn the_warning_says_when_indexing_again_cannot_help() {
     assert_eq!(
         warning,
         "warning: missing extractions for 1 of 1 javascript files; `rhumbly index` helps unless they are over 1 MiB, unreadable or too slow to parse\n"
+    );
+}
+
+#[test]
+fn a_query_without_a_result_or_a_language_gets_counts_only() {
+    let repo = repo(&[
+        ("lib.rs", "fn alpha() {}\n"),
+        ("broken.rs", "fn torn( {\n"),
+        ("broken.php", "<?php function torn( {\n"),
+    ]);
+    let short = "  2 of 3 files not fully parsed; see `rhumbly status --coverage`";
+    for command in ["symbol", "refs", "callers", "callees"] {
+        let footer = footer(repo.path(), &[command, "nowhere"]);
+        assert!(footer.ends_with(short), "{command}: {footer}");
+        assert!(!footer.contains("broken"), "{command}: {footer}");
+    }
+    let asked = footer(repo.path(), &["symbol", "nowhere", "--lang", "rust"]);
+    assert!(
+        asked.contains("rust 1 of 2 files partly (broken.rs)"),
+        "{asked}"
     );
 }

@@ -15,6 +15,11 @@ impl Notices {
         self.0.push(notice);
     }
 
+    pub(super) fn with(mut self, notice: Option<String>) -> Self {
+        self.0.splice(..0, notice);
+        self
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

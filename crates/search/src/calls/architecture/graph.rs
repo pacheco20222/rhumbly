@@ -10,6 +10,8 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Graph<'a> {
     pub(super) modules: BTreeMap<&'a str, usize>,
+    /// Source files of each module that has any.
+    pub(super) code: BTreeMap<&'a str, usize>,
     edges: BTreeMap<(&'a str, &'a str), Counts>,
 }
 
@@ -94,6 +96,7 @@ impl<'a> Graph<'a> {
             .map(|(path, files)| Module {
                 path: path.to_owned(),
                 files,
+                code_files: self.code.get(path).copied().unwrap_or(0),
             })
             .collect();
     }

@@ -1,4 +1,4 @@
-use super::{SemanticError, plan::Plan, process::redact, rustup};
+use super::{SemanticError, plan::Plan, process::redact, rustup, tool_copy};
 use rhumbly_core::Language;
 use rhumbly_workspace::{Workspace, WorkspaceKind};
 use std::{
@@ -13,6 +13,8 @@ pub(super) struct ToolPaths<'a> {
     workspace: &'a Workspace,
     search: Vec<PathBuf>,
     requested: Vec<PathBuf>,
+    /// Where an override can be copied, and the prefix that messages shorten.
+    home: Option<PathBuf>,
 }
 
 impl<'a> ToolPaths<'a> {
@@ -21,6 +23,9 @@ impl<'a> ToolPaths<'a> {
             workspace,
             search: Vec::new(),
             requested: path.into_iter().flat_map(env::split_paths).collect(),
+            home: env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute()),
         };
         paths.search = paths
             .requested
@@ -28,6 +33,12 @@ impl<'a> ToolPaths<'a> {
             .filter_map(|entry| paths.search_directory(entry))
             .collect();
         paths
+    }
+
+    #[cfg(test)]
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        self
     }
 
     pub fn workspace_root(&self) -> &Path {
@@ -112,7 +123,6 @@ impl<'a> ToolPaths<'a> {
     }
 
     pub fn missing_detail(&self, key: &str, name: &str) -> String {
-        let guidance = override_guidance(key, name);
         for directory in &self.requested {
             let candidate = directory.join(name);
             if candidate.symlink_metadata().is_err() {
@@ -123,6 +133,7 @@ impl<'a> ToolPaths<'a> {
                 check_trusted_chain(&directory).err()
             });
             if let Some(reason) = reason {
+                let guidance = self.guidance(key, name, &candidate);
                 let candidate = diagnostic_path(&candidate);
                 return redact(&format!(
                     "rejected semantic tool {candidate:?}: {reason}; {guidance}"
@@ -130,8 +141,18 @@ impl<'a> ToolPaths<'a> {
             }
         }
         redact(&format!(
-            "{name} was not found on the trusted PATH; {guidance}"
+            "{name} was not found on the trusted PATH; {}",
+            override_guidance(key, name)
         ))
+    }
+
+    /// How to get past a refused candidate: a copy that only the user can write when the
+    /// permissions of its folders are the problem, else the general advice.
+    fn guidance(&self, key: &str, name: &str, candidate: &Path) -> String {
+        self.external_path(candidate)
+            .zip(self.home.as_deref())
+            .and_then(|(source, home)| tool_copy::hint(key, name, &source, home))
+            .unwrap_or_else(|| override_guidance(key, name))
     }
 
     pub fn overrides(
@@ -148,7 +169,7 @@ impl<'a> ToolPaths<'a> {
                     .ok_or_else(|| "unknown tool key".to_owned())
                     .and_then(|name| {
                         self.validate(name, &path).map_err(|reason| {
-                            format!("{reason}; {}", override_guidance(&key, name))
+                            format!("{reason}; {}", self.guidance(&key, name, &path))
                         })
                     });
                 match result {
@@ -295,6 +316,15 @@ fn diagnostic_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
+fn writable(by: &str, entry: &Path) -> String {
+    let entry = diagnostic_path(entry);
+    format!(
+        "executable or ancestor is {by}-writable: {}",
+        entry.display()
+    )
+}
+
+#[cfg(unix)]
 fn check_trusted_chain(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let user = rustix::process::geteuid().as_raw();
@@ -305,10 +335,10 @@ fn check_trusted_chain(path: &Path) -> Result<(), String> {
             return Err("executable or ancestor is a symlink".to_owned());
         }
         if metadata.mode() & 0o020 != 0 {
-            return Err("executable or ancestor is group-writable".to_owned());
+            return Err(writable("group", entry));
         }
         if metadata.mode() & 0o002 != 0 {
-            return Err("executable or ancestor is world-writable".to_owned());
+            return Err(writable("world", entry));
         }
         if metadata.uid() != user && metadata.uid() != 0 {
             return Err(

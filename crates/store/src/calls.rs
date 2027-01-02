@@ -8,6 +8,7 @@ mod owners;
 mod queries;
 mod rows;
 mod snapshot;
+mod words;
 
 pub use rows::{
     CallDefinition, CallReference, DefinitionScan, ExtractionScan, ReferenceScan, StoredReference,

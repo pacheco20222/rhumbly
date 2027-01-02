@@ -74,6 +74,7 @@ fn outline_report(results: Vec<SymbolHit>) -> OutlineReport {
         generation: 1,
         revision: None,
         freshness: Freshness::Fresh,
+        worktree_notice: None,
         results,
         truncation: Truncation {
             reason: None,

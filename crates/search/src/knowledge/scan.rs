@@ -20,6 +20,7 @@ pub(super) struct Scan<'a> {
     query: Option<String>,
     limits: KnowledgeLimits,
     buffer: Vec<u8>,
+    worktree: Option<crate::WorktreeCheck>,
 }
 
 impl<'a> Scan<'a> {
@@ -46,6 +47,7 @@ impl<'a> Scan<'a> {
                     generation: Some(generation.id),
                     revision: generation.revision.clone(),
                     freshness: Freshness::Fresh,
+                    worktree_notice: None,
                     unmatched_path: request
                         .path_prefix
                         .as_ref()
@@ -63,7 +65,35 @@ impl<'a> Scan<'a> {
             query: request.query.as_ref().map(|query| query.to_lowercase()),
             limits: KnowledgeLimits::default(),
             buffer: Vec::new(),
+            worktree: None,
         }
+    }
+
+    pub(super) fn check_worktree(
+        &mut self,
+        generation: &PublishedGeneration,
+    ) -> Result<(), crate::SearchError> {
+        if self.response.freshness != Freshness::Unavailable {
+            let drift = crate::WorktreeCheck::compare(
+                self.workspace,
+                generation,
+                self.files,
+                self.deadline.remaining(),
+                |path| {
+                    (supports_path(path.as_str())
+                        && self
+                            .request
+                            .path_prefix
+                            .as_ref()
+                            .is_none_or(|filter| filter.matches(path)))
+                        || (self.request.include_citations
+                            && crate::freshness::structural(path, None))
+                },
+            );
+            drift.enforce(self.request.strict)?;
+            self.worktree = Some(drift);
+        }
+        Ok(())
     }
 
     pub(super) fn collect(&mut self) {
@@ -208,6 +238,15 @@ impl<'a> Scan<'a> {
                 } else {
                     Freshness::Fresh
                 };
+        }
+        if let Some(drift) = self.worktree {
+            self.response.freshness = drift.freshness(self.response.freshness);
+            self.response.worktree_notice = drift.notice();
+            if self.response.worktree_notice.is_some() {
+                self.response
+                    .partial_reasons
+                    .retain(|reason| reason.reason != "stale");
+            }
         }
         self.response
     }

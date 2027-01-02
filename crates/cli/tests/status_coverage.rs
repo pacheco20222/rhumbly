@@ -123,11 +123,11 @@ fn assert_languages(coverage: &Value) {
     for (row, (language, extractor, symbols, extracted, skipped)) in languages.iter().zip([
         ("csharp", "rhumbly.treesitter.csharp/23", 3, 1, 0),
         ("go", "rhumbly.treesitter.go/4", 2, 1, 0),
-        ("javascript", "rhumbly.treesitter.javascript/4", 0, 0, 0),
+        ("javascript", "rhumbly.treesitter.javascript/5", 0, 0, 0),
         ("php", "rhumbly.treesitter.php/20", 2, 1, 0),
         ("python", "rhumbly.treesitter.python/5", 0, 0, 0),
-        ("rust", "rhumbly.treesitter.rust/13", 2, 1, 1),
-        ("typescript", "rhumbly.treesitter.typescript/4", 0, 0, 0),
+        ("rust", "rhumbly.treesitter.rust/14", 2, 1, 1),
+        ("typescript", "rhumbly.treesitter.typescript/5", 0, 0, 0),
     ]) {
         assert_eq!(
             *row,
@@ -156,7 +156,7 @@ fn assert_formats(repo: &Path, json: &str) {
     for item in [
         "rhumbly.treesitter.csharp/23",
         "rhumbly.treesitter.php/20",
-        "rhumbly.treesitter.rust/13",
+        "rhumbly.treesitter.rust/14",
         "dotnet/App.csproj",
         "php/composer.json",
         "rust/Cargo.toml",
@@ -190,12 +190,12 @@ fn default_status_keeps_existing_schema_and_fields() {
             "schema": "rhumbly.status.v1", "freshness": "unavailable", "generation": null,
             "revision": null, "revision_changed": false, "added": 0, "modified": 0,
             "unstable": 0, "deleted": 0, "added_paths": [], "modified_paths": [],
-            "deleted_paths": [], "too_deep": 0
+            "deleted_paths": [], "too_deep": 0, "remedy": "run `rhumbly index`"
         })
     );
     assert_eq!(
         rhumbly(repo, &["status"]),
-        "status: unavailable  generation -  rev -  +0 ~0 -0  0 unstable\n"
+        "status: unavailable  generation -  rev -  +0 ~0 -0  0 unstable  run `rhumbly index`\n"
     );
 }
 

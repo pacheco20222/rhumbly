@@ -15,12 +15,13 @@ The versioned `rhumbly.diff.v1` result contains added, removed, and changed
 symbols; added and removed imported semantic and conservative structural call
 edges with their stored certainty; and a
 per-source-file summary. Local symbol identity uses exact path, language,
-declaration kind, container, and name. If that identity is duplicated (for
-example, an overload whose signature cannot be distinguished by stored
-evidence), Rhumbly reports removals and additions rather than guessing a
-lineage. A changed spelling is likewise a removal and addition: Rhumbly does not
-infer renames from name similarity. A stable identity with changed range,
-signature metadata, or file hash is reported as changed.
+declaration kind, container, and name. Within each group, Rhumbly matches
+identical occurrences one for one, pairs remaining occurrences with the same
+stored signature, then pairs any leftovers in source order. Each leftover pair
+with changed range, signature metadata, or file hash is listed as changed.
+Unpaired occurrences are additions or removals. Pairing overloads uses the
+stored metadata and source order, so it cannot establish declaration lineage.
+Reindexing identical source produces an empty symbol diff.
 
 Each symbol includes its file hash, revision (nullable for plain workspaces),
 range, extractor, certainty, and `static` evidence kind. Edges include imported
@@ -45,7 +46,13 @@ current content; `unavailable_generations` identifies each missing ID. If older
 facts may be incomplete because the extractor set changed, semantic indexes
 were imported later, or a fact bound was reached, the report returns
 `status: incomplete`, `older_incomplete: true`, and explicit reasons rather
-than reporting spurious additions. The default budget is 16 KiB, and the maximum is 1 MiB. If the
+than reporting spurious additions. Edges are then left out. Symbols are still
+compared (`symbols_compared: true`) unless the extractor set changed or a
+generation holds more than 100,000 symbols. The edge causes that a large
+repository reaches are a call name with 65 or more definitions (the candidate
+fan-out cap) and more than 100,000 call edges; use `rhumbly impact --base` for
+the callers of a change. `truncated_reasons` says why a list is cut. Compact
+output prints each cause and the next step. The default budget is 16 KiB, and the maximum is 1 MiB. If the
 result exceeds the requested budget, Rhumbly retains a deterministic prefix of each
 collection, recomputes the file summary and marks the result truncated. It fails
-if the budget cannot fit the required metadata.
+if the budget cannot fit the required metadata. The first compact line and the JSON, JSONL, and MCP `notices` report the cut and any flag that can expand the result.

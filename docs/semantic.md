@@ -48,6 +48,28 @@ result is `project_not_loaded` with a nonzero exit, whatever `--severity` says.
 That is also the result for a file outside every project, and can be for a
 linked file whose own syntax is broken. Rhumbly writes no file. Other C# servers
 are not checked.
+
+### What C# servers write
+
+csharp-ls and other MSBuild-based C# servers restore a project to load it. Left
+alone, they write into its `obj/`, which can break a build that runs at the
+same time (`NETSDK1064`). For csharp-ls, OmniSharp and the Roslyn language
+server, Rhumbly therefore gives each server process a private temporary folder
+and sets `DirectoryBuildPropsPath` to a wrapper there. The wrapper imports your
+`Directory.Build.props` (or the file that `DirectoryBuildPropsPath` already
+names), then moves the default intermediate folder to the temporary one. The
+folder is deleted when the server stops; a killed process leaves it behind.
+
+Limits:
+
+- A project that sets `BaseIntermediateOutputPath` or
+  `MSBuildProjectExtensionsPath` in its own `.csproj`, or in a props file that
+  loads before the wrapper's properties, keeps it and is written to as before.
+- Empty `bin/<configuration>/<framework>` folders can still appear.
+- Every new server restores from scratch, from your NuGet cache and sources.
+  If its SDK needs a package that neither has (for example the reference pack of
+  an older target framework while offline), the result is `project_not_loaded`.
+
 `diagnostics --workspace --trust-lsp` sweeps eligible files using their language
 presets, groups findings by path, and reports checked and unavailable files by
 language. `--budget <bytes>` caps the complete output including its envelope and
@@ -69,6 +91,17 @@ command fails. The report has `scope: "changed"`, compact output starts with
 and starts no server. A Git status cut at its limit of 10,000 paths marks the
 report `truncated`. The admission window is 120 seconds. `--changed` conflicts
 with `--path` and `--workspace` and is not available through MCP.
+
+`--changed --base <REV>` instead takes the files whose worktree content differs
+from that commit, plus untracked files, with the same `<REV>` forms and checks
+as `impact --base`. The report adds `base_revision`.
+
+`diagnostics --path <folder> --trust-lsp` sweeps the supported files below a
+folder with the same budget, limits and coverage as `--workspace`. The report
+has `scope: "path"` and `path`. `left_out` counts files of an unsupported
+language and of a language that `--language` did not select. Ignored, secret and
+symlinked files are never checked and are not counted.
+
 One-shot semantic operations, diagnostics and edit previews default to a 30-second
 LSP timeout; override with `--timeout <seconds>`. A `loading` result suggests
 raising that timeout or using the MCP/daemon warm pool.
@@ -459,6 +492,15 @@ path and includes resolved paths in the trust error and language report.
 
 Homebrew installs under an admin-group-writable `Cellar`, so Homebrew tools
 (and the `go` or `php` an indexer shells out to) fail these checks by design.
+The error names the refused folder. For `rust-analyzer` and `scip-go`, which are
+single files, it also prints the command that copies the binary to
+`$HOME/.local/share/rhumbly/tools` and the `--semantic-tool` option for the copy.
+Copy it again after an upgrade. A `rust-analyzer` from Homebrew `rustup` is a
+proxy that resolves to a file named `rustup`, so a copy would not work. The
+error then says to run `rustup which rust-analyzer` and to pass the toolchain
+binary that it prints with `--semantic-tool rust=...`. Rhumbly does not run that
+command, and the permission check applies to that binary too.
+`--trust-lsp` does not apply this check.
 Install the tool, or a small launcher script that runs it by absolute path, in
 a directory you own and point `[semantic.tools]` at it. Interpreters and
 toolchains an indexer needs (`go`, `php`, `node`) must also be on a trusted

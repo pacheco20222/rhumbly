@@ -1,6 +1,6 @@
 use rhumbly_store::{GenerationEdge, GenerationSymbol};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn compare_symbols(
     before: &[GenerationSymbol],
@@ -17,34 +17,41 @@ pub(super) fn compare_symbols(
         .chain(after_map.keys())
         .collect::<BTreeSet<_>>()
     {
-        match (before_map.get(key), after_map.get(key)) {
-            (None, Some(after_group)) => {
-                added.extend(after_group.iter().map(|symbol| symbol_value(symbol)));
-            }
-            (Some(before_group), None) => {
-                removed.extend(before_group.iter().map(|symbol| symbol_value(symbol)));
-            }
-            (Some(before_group), Some(after_group))
-                if before_group.len() == 1 && after_group.len() == 1 =>
-            {
-                let previous = before_group[0];
-                let symbol = after_group[0];
-                if symbol_changed(previous, symbol) {
-                    changed.push(json!({
-                        "before": symbol_value(previous),
-                        "after": symbol_value(symbol),
-                        "range_changed": previous.start_byte != symbol.start_byte || previous.end_byte != symbol.end_byte,
-                        "signature_changed": previous.signature != symbol.signature,
-                        "file_hash_changed": previous.file_hash != symbol.file_hash,
-                    }));
-                }
-            }
-            (Some(before_group), Some(after_group)) => {
-                removed.extend(before_group.iter().map(|symbol| symbol_value(symbol)));
-                added.extend(after_group.iter().map(|symbol| symbol_value(symbol)));
-            }
-            (None, None) => {}
-        }
+        let before = before_map.get(key).map_or(&[][..], Vec::as_slice);
+        let after = after_map.get(key).map_or(&[][..], Vec::as_slice);
+        let (before, after) = unmatched(before, after, |symbol| {
+            (
+                symbol.start_byte,
+                symbol.end_byte,
+                symbol.file_hash.as_str(),
+                symbol.signature.as_str(),
+            )
+        });
+        let (same_signature, before, after) =
+            pair_members(&before, &after, |symbol| symbol.signature.as_str());
+        changed.extend(
+            same_signature
+                .into_iter()
+                .map(|(old, new)| change_value(old, new)),
+        );
+        changed.extend(
+            before
+                .iter()
+                .zip(&after)
+                .map(|(old, new)| change_value(old, new)),
+        );
+        added.extend(
+            after
+                .iter()
+                .skip(before.len())
+                .map(|symbol| symbol_value(symbol)),
+        );
+        removed.extend(
+            before
+                .iter()
+                .skip(after.len())
+                .map(|symbol| symbol_value(symbol)),
+        );
     }
     let truncated = added.len() > limit || removed.len() > limit || changed.len() > limit;
     added.truncate(limit);
@@ -61,6 +68,15 @@ fn symbol_groups(symbols: &[GenerationSymbol]) -> BTreeMap<Vec<String>, Vec<&Gen
             .or_insert_with(Vec::new)
             .push(symbol);
     }
+    for members in groups.values_mut() {
+        members.sort_by_key(|symbol| {
+            (
+                symbol.start_byte,
+                symbol.end_byte,
+                symbol.signature.as_str(),
+            )
+        });
+    }
     groups
 }
 
@@ -74,11 +90,58 @@ fn symbol_key(symbol: &GenerationSymbol) -> Vec<String> {
     ]
 }
 
-fn symbol_changed(before: &GenerationSymbol, after: &GenerationSymbol) -> bool {
-    before.start_byte != after.start_byte
-        || before.end_byte != after.end_byte
-        || before.file_hash != after.file_hash
-        || before.signature != after.signature
+type Members<'a> = Vec<&'a GenerationSymbol>;
+type Pairs<'a> = Vec<(&'a GenerationSymbol, &'a GenerationSymbol)>;
+
+fn unmatched<'a, K: Ord>(
+    before: &[&'a GenerationSymbol],
+    after: &[&'a GenerationSymbol],
+    key: impl Fn(&'a GenerationSymbol) -> K,
+) -> (Members<'a>, Members<'a>) {
+    let (_, before, after) = pair_members(before, after, key);
+    (before, after)
+}
+
+// Consume each occurrence once. Leftovers retain source order on both sides.
+fn pair_members<'a, K: Ord>(
+    before: &[&'a GenerationSymbol],
+    after: &[&'a GenerationSymbol],
+    key: impl Fn(&'a GenerationSymbol) -> K,
+) -> (Pairs<'a>, Members<'a>, Members<'a>) {
+    let mut available = BTreeMap::<_, VecDeque<_>>::new();
+    for (index, &symbol) in before.iter().enumerate() {
+        available.entry(key(symbol)).or_default().push_back(index);
+    }
+    let mut matched = vec![false; before.len()];
+    let mut pairs = Vec::new();
+    let mut new = Vec::new();
+    for &symbol in after {
+        if let Some(index) = available
+            .get_mut(&key(symbol))
+            .and_then(VecDeque::pop_front)
+        {
+            matched[index] = true;
+            pairs.push((before[index], symbol));
+        } else {
+            new.push(symbol);
+        }
+    }
+    let old = before
+        .iter()
+        .zip(matched)
+        .filter_map(|(&symbol, used)| (!used).then_some(symbol))
+        .collect();
+    (pairs, old, new)
+}
+
+fn change_value(before: &GenerationSymbol, after: &GenerationSymbol) -> Value {
+    json!({
+        "before": symbol_value(before),
+        "after": symbol_value(after),
+        "range_changed": before.start_byte != after.start_byte || before.end_byte != after.end_byte,
+        "signature_changed": before.signature != after.signature,
+        "file_hash_changed": before.file_hash != after.file_hash,
+    })
 }
 
 fn symbol_value(symbol: &GenerationSymbol) -> Value {

@@ -13,7 +13,7 @@ use gix::{
 use rhumbly_core::RelativePath;
 use std::{collections::BTreeMap, fs::File, io::Read};
 
-const MAX_STATUS_HASH_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_STATUS_HASH_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One path's read-only working-tree status relative to HEAD and the Git index.
 #[derive(Debug)]
@@ -40,8 +40,8 @@ pub struct GitStatus {
 }
 
 /// A tracked file as the Git index recorded it.
-struct IndexedFile {
-    id: gix::ObjectId,
+pub(super) struct IndexedFile {
+    pub(super) id: gix::ObjectId,
     stat: Stat,
     /// The file could have changed after Git recorded it without a visible change of its times.
     racy: bool,
@@ -49,7 +49,7 @@ struct IndexedFile {
 
 impl IndexedFile {
     /// Whether size, times and identity prove the file unchanged, as `git status` decides it.
-    fn is_untouched(&self, file: &File) -> bool {
+    pub(super) fn is_untouched(&self, file: &File) -> bool {
         !self.racy
             && Metadata::from_file(file)
                 .ok()
@@ -197,7 +197,7 @@ fn status_with_budget(
     })
 }
 
-fn read_index_paths(
+pub(super) fn read_index_paths(
     repository: &Repository,
 ) -> Result<BTreeMap<RelativePath, IndexedFile>, GitReadError> {
     let Some(index) = read_worktree_index(repository)? else {

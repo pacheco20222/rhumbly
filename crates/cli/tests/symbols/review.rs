@@ -108,12 +108,12 @@ fn result_bounds_leave_lower_ranked_stale_candidates_unexamined() {
                 "class",
                 bound,
                 "1",
-                "--strict",
                 "--format",
                 "json",
             ],
         );
 
+        assert_eq!(result["snapshot"]["freshness"], "stale");
         assert_eq!(hits(&result).len(), returned);
         if let Some(hit) = hits(&result).first() {
             assert_eq!(hit["path"], "first.cs");
@@ -121,6 +121,22 @@ fn result_bounds_leave_lower_ranked_stale_candidates_unexamined() {
         assert_eq!(result["truncation"]["reason"], reason);
         assert_eq!(result["coverage"]["unexamined_candidates"], unexamined);
         assert_eq!(result["truncation"]["omitted_is_lower_bound"], true);
+        rhumbly(
+            repo.path(),
+            &[
+                "symbol",
+                "Repository",
+                "--kind",
+                "class",
+                bound,
+                "1",
+                "--strict",
+            ],
+        )
+        .assert()
+        .code(1)
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("run `rhumbly index`"));
     }
 }
 

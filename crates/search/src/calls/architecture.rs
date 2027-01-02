@@ -39,10 +39,10 @@ pub enum ArchitectureError {
     Workspace(#[from] WorkspaceError),
     #[error("could not resolve --rev as a Git commit")]
     Revision(#[source] GitReadError),
-    #[error("requested revision is unavailable in the published index")]
+    #[error("requested revision is unavailable in the published index; run `rhumbly index`")]
     RevisionUnavailable,
     #[error(
-        "strict architecture query requires a current published index and completed freshness checks"
+        "strict architecture query requires a current published index and completed freshness checks; run `rhumbly index`"
     )]
     StaleIndex,
     #[error("timeout must be between 1 and {MAX_TIMEOUT_MS} milliseconds")]
@@ -56,6 +56,8 @@ pub struct ArchitectureReport {
     pub generation: Option<GenerationId>,
     pub revision: Option<Revision>,
     pub freshness: Freshness,
+    #[serde(skip)]
+    pub worktree_notice: Option<String>,
     pub modules: Vec<Module>,
     pub edges: Vec<Dependency>,
     pub cycles: Vec<Vec<String>>,
@@ -83,6 +85,8 @@ pub struct Coverage {
 pub struct Module {
     pub path: String,
     pub files: usize,
+    /// Files of a supported programming language. The others are data, documents or configuration.
+    pub code_files: usize,
 }
 
 #[derive(Serialize)]
@@ -147,6 +151,7 @@ impl ArchitectureReport {
             generation: None,
             revision: None,
             freshness: Freshness::Unavailable,
+            worktree_notice: None,
             modules: Vec::new(),
             edges: Vec::new(),
             cycles: Vec::new(),
@@ -195,10 +200,14 @@ pub fn architecture(
         Ok(PublishedState::Unavailable(_)) if request.strict => {
             Err(SearchError::NoPublishedIndex.into())
         }
-        Ok(PublishedState::Unavailable(_)) => Ok(ArchitectureReport::new()),
+        Ok(PublishedState::Unavailable(_)) => Ok(ArchitectureReport {
+            worktree_notice: Some(crate::NO_INDEX_NOTICE.to_owned()),
+            ..ArchitectureReport::new()
+        }),
         Err(IndexError::Store(StoreError::Interrupted)) if !request.strict => {
             let mut report = ArchitectureReport::new();
             report.truncation.note("query_timeout");
+            report.worktree_notice = crate::WorktreeCheck::incomplete().notice();
             Ok(report)
         }
         Err(error) => Err(error.into()),

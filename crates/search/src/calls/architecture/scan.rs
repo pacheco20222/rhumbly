@@ -6,13 +6,13 @@ use crate::{
     BudgetFormat, DEFAULT_BUDGET_BYTES,
     calls::{
         CallLimits, CallQuery, CallRequest, CallSite, CandidateTarget,
-        narrowing::{Owners, TargetCache, narrow},
+        narrowing::{Owners, Site, TargetCache, narrow, renamed},
         source::Grounder,
         state::State,
     },
     deadline::Deadline,
 };
-use rhumbly_core::{Certainty, Freshness, RelativePath};
+use rhumbly_core::{Certainty, Freshness, Language, RelativePath};
 use rhumbly_store::{CallReference, CallSnapshot, StoreError};
 use rhumbly_workspace::Workspace;
 use std::collections::BTreeSet;
@@ -103,6 +103,9 @@ fn modules<'a>(
         }
         all.insert(path);
         *graph.modules.entry(path).or_default() += 1;
+        if Language::for_path(&file.path).is_some() {
+            *graph.code.entry(path).or_default() += 1;
+        }
         if graph.modules.len() > limit.min(GRAPH_CAP) {
             graph.modules.pop_last();
             truncation.graph_limit(limit, "node_cap");
@@ -170,21 +173,29 @@ impl Scan<'_, '_> {
         let Some((site, Some(_))) = self.state.reference(row) else {
             return Ok(());
         };
-        let Some(scan) = self
-            .targets
-            .rows(&mut self.state, &site.name, row.language)?
-        else {
-            return Ok(());
+        let call = Site::from(row);
+        let through = renamed(&mut self.state, &mut self.owners, &mut self.targets, &call)?;
+        let (scan, policy) = match through {
+            Some(through) => through,
+            None => {
+                let Some(scan) = self
+                    .targets
+                    .rows(&mut self.state, &site.name, row.language)?
+                else {
+                    return Ok(());
+                };
+                let policy = narrow(
+                    &mut self.state,
+                    &mut self.owners,
+                    &row.reference,
+                    &row.path,
+                    row.language,
+                    row.enclosing.as_ref(),
+                    Some(&scan),
+                )?;
+                (scan, policy)
+            }
         };
-        let policy = narrow(
-            &mut self.state,
-            &mut self.owners,
-            &row.reference,
-            &row.path,
-            row.language,
-            row.enclosing.as_ref(),
-            Some(&scan),
-        )?;
         let Some((&source, _)) = self.graph.modules.get_key_value(module(&site.path)) else {
             return Ok(());
         };

@@ -164,9 +164,15 @@ fn render_links_section(
                 link.site.path.as_str(),
                 key,
                 caller,
-                options
-                    .show_target
-                    .then(|| format!(" -> {}", format_target(tdef))),
+                (options.show_target || !link.other_targets.is_empty()).then(|| {
+                    let overloads = link.other_targets.len() + 1;
+                    let note = if overloads > 1 {
+                        format!(" ({overloads} overloads)")
+                    } else {
+                        String::new()
+                    };
+                    format!(" -> {}{note}", format_target(tdef))
+                }),
                 options.show_depth.then_some(link.depth),
                 CallEntry::from_site(&link.site),
             );

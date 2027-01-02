@@ -243,7 +243,7 @@ fn candidates_that_failed_grounding_are_excluded_not_unresolved() {
     assert!(!calls[0].unresolved);
     assert_eq!(calls[0].total.count, 1);
     assert_eq!(calls[0].targets_excluded_stale, 1);
-    assert_eq!(report.freshness, rhumbly_core::Freshness::Partial);
+    assert_eq!(report.freshness, rhumbly_core::Freshness::Stale);
 }
 
 #[test]

@@ -17,6 +17,15 @@ pub enum Recommendation {
     FullSuite,
 }
 
+impl Recommendation {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReportedTests => "reported_tests",
+            Self::FullSuite => "full_suite",
+        }
+    }
+}
+
 /// One potentially affected test, joined to its dependent.
 #[derive(Serialize)]
 pub struct AffectedTest {
@@ -31,6 +40,8 @@ pub struct AffectedTest {
 pub struct AffectedTests {
     pub schema: &'static str,
     pub base_revision: Revision,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     pub freshness: Freshness,
     pub tests: Vec<AffectedTest>,
     pub uncertainty: BTreeSet<Uncertainty>,
@@ -52,6 +63,7 @@ pub fn affected_tests(report: &ImpactReport) -> Result<AffectedTests, ImpactErro
     Ok(AffectedTests {
         schema: SCHEMA,
         base_revision: report.base_revision.clone(),
+        notices: report.notices.clone(),
         freshness: report.freshness,
         tests,
         uncertainty: report.uncertainty.clone(),
@@ -60,7 +72,10 @@ pub fn affected_tests(report: &ImpactReport) -> Result<AffectedTests, ImpactErro
     })
 }
 
-fn project_test(report: &ImpactReport, test: &ImpactTest) -> Result<AffectedTest, ImpactError> {
+pub(super) fn project_test(
+    report: &ImpactReport,
+    test: &ImpactTest,
+) -> Result<AffectedTest, ImpactError> {
     let index = report
         .dependents
         .binary_search_by_key(&test.dependent_key, |dependent| dependent.key)

@@ -1,7 +1,7 @@
 use crate::{Channel, ChannelStats, ContextError, ContextRequest};
-use rhumbly_core::{RelativePath, Revision};
+use rhumbly_core::{RelativePath, Revision, language_for_path};
 use rhumbly_index::{FileRecord, GenerationId, PublishedState, read_published};
-use rhumbly_search::{Skipped, VerifiedFiles};
+use rhumbly_search::{Skipped, VerifiedFiles, WorktreeCheck};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -31,6 +31,7 @@ pub(crate) struct Run<'a> {
     pub(crate) index_dir: PathBuf,
     pub(crate) reader: VerifiedFiles<PathBuf, Vec<FileRecord>>,
     pub(crate) notes: Notes,
+    pub(crate) worktree: WorktreeCheck,
     pub(crate) stats: BTreeMap<Channel, ChannelStats>,
     deadline: Option<Instant>,
     stale_paths: BTreeSet<RelativePath>,
@@ -51,6 +52,20 @@ impl<'a> Run<'a> {
                 return Err(ContextError::RootMismatch(index_dir));
             }
         };
+        let remaining = deadline.map_or(Duration::MAX, |end| {
+            end.saturating_duration_since(Instant::now())
+        });
+        let worktree = WorktreeCheck::compare(&workspace, &generation, &files, remaining, |path| {
+            request
+                .language
+                .is_none_or(|lang| language_for_path(path) == Some(lang))
+        });
+        worktree
+            .enforce(request.strict)
+            .map_err(|error| match error {
+                rhumbly_search::SearchError::Stale(count) => ContextError::Stale(count),
+                error => error.into(),
+            })?;
         Ok(Self {
             start,
             request,
@@ -59,6 +74,7 @@ impl<'a> Run<'a> {
             index_dir: workspace.index_dir(),
             reader: VerifiedFiles::new(workspace.root, files),
             notes: Notes::default(),
+            worktree,
             stats: BTreeMap::new(),
             deadline,
             stale_paths: BTreeSet::new(),

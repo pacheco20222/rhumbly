@@ -1,11 +1,14 @@
 //! Bounded, hash-verified reads of repository configuration files for graph import projection.
 
+use rhumbly_adapters::cargo_paths::{CargoManifest, CrateMap};
 use rhumbly_store::{
     FileRecord, GoModule, GoModules, MAX_CONFIG_BYTES, MAX_CONFIG_READS, PackageManifest, TsConfig,
     parse_go_mod, parse_package_json, parse_tsconfig,
 };
 use rhumbly_workspace::open_regular_file;
 use std::{collections::BTreeMap, io::Read, path::Path, rc::Rc};
+
+const MAX_CARGO_MANIFESTS: usize = 512;
 
 pub(super) enum PackageEntry {
     Unique(Rc<PackageManifest>),
@@ -18,6 +21,7 @@ pub(super) struct GraphConfigCache {
     tsconfigs: BTreeMap<String, Option<Rc<TsConfig>>>,
     packages: Option<Option<BTreeMap<String, PackageEntry>>>,
     go_modules: Option<Option<Rc<GoModules>>>,
+    crate_map: Option<Rc<CrateMap>>,
 }
 
 impl GraphConfigCache {
@@ -86,6 +90,30 @@ impl GraphConfigCache {
             }
         }
         Some(map)
+    }
+
+    /// The `Cargo.toml` files of the generation. One that cannot be read is kept as unreadable.
+    pub(super) fn crate_map(&mut self, root: Option<&Path>, files: &[FileRecord]) -> Rc<CrateMap> {
+        let map = self.crate_map.get_or_insert_with(|| {
+            let manifests = files.iter().filter(|record| {
+                let path = record.path.as_str();
+                path == "Cargo.toml" || path.ends_with("/Cargo.toml")
+            });
+            let crates = manifests.enumerate().map(|(index, record)| {
+                let path = record.path.as_str();
+                let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+                let read = root
+                    .filter(|_| index < MAX_CARGO_MANIFESTS)
+                    .map(|root| read_verified_record(root, record, &mut 0));
+                let manifest = match read {
+                    Some(ReadOutcome::Bytes(bytes)) => CargoManifest::parse(&bytes),
+                    _ => None,
+                };
+                (folder.to_owned(), manifest)
+            });
+            Rc::new(CrateMap::new(crates.collect()))
+        });
+        Rc::clone(map)
     }
 
     pub(super) fn go_modules(

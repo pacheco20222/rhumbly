@@ -5,7 +5,7 @@ use crate::{
     Skipped,
     symbols::{LanguageCoverage, SymbolHit},
 };
-use rhumbly_core::{Freshness, Language, Revision};
+use rhumbly_core::{Freshness, Language, Revision, SymbolKind};
 use rhumbly_index::GenerationId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,8 @@ pub struct CallReport {
     pub revision: Option<Revision>,
     /// `Partial` when coverage is incomplete or a file was excluded, otherwise `Fresh`.
     pub freshness: Freshness,
+    /// Notice about scoped worktree freshness.
+    pub worktree_notice: Option<String>,
     /// Definitions matched by the query for callers and callees.
     pub roots: Vec<SymbolHit>,
     /// Operation results.
@@ -34,6 +36,11 @@ pub struct CallReport {
     pub endpoints: Vec<PathEndpoint>,
     /// Calls of the queried method name that callers and paths leave out.
     pub unlinked_calls: UnlinkedCalls,
+    /// Calls of a queried name that `callers` did not link and that no evidence ties to another
+    /// definition, without the unknown receivers counted in `unlinked_calls`.
+    pub calls_not_linked: DefinitionCount,
+    /// The queried name is a type with no caller link. A type is not called.
+    pub uncalled_type: Option<SymbolKind>,
     /// Per-language extraction coverage.
     pub coverage: BTreeMap<Language, LanguageCoverage>,
     /// Published files in scope without an extraction attempt.

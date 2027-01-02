@@ -189,7 +189,7 @@ fn oversized_qualifier_skips_only_its_call_site() {
 }
 
 #[test]
-fn rust_keyword_path_heads_are_self_like_not_qualifiers() {
+fn rust_module_keywords_are_paths_and_self_type_is_self_like() {
     use ReceiverKind::{Path, SelfLike};
     let source = r"
 impl Owner {
@@ -209,9 +209,9 @@ impl Owner {
         calls(&extraction, source),
         [
             ("a", SelfLike, None, Some("run")),
-            ("b", SelfLike, None, Some("run")),
-            ("c", SelfLike, None, Some("run")),
-            ("d", SelfLike, None, Some("run")),
+            ("b", Path, Some("super"), Some("run")),
+            ("c", Path, Some("crate"), Some("run")),
+            ("d", Path, Some("self"), Some("run")),
             ("f", Path, Some("crate.e"), Some("run")),
             ("g", Path, Some("Other"), Some("run")),
         ]

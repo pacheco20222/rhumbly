@@ -4,7 +4,7 @@ use crate::{
 };
 use rhumbly_search::{
     BudgetFormat, MAX_BUDGET_BYTES, SearchError,
-    calls::{CallLimits, CallQuery, CallReport, CallRequest, INVOCABLE, find_calls},
+    calls::{CallLimits, CallQuery, CallReport, CallRequest, INVOCABLE, find_calls_in_context},
     symbols::SymbolHit,
 };
 use std::collections::BTreeSet;
@@ -110,7 +110,7 @@ fn traverse(
             ..CallLimits::default()
         },
     };
-    let report = match find_calls(run.start, &request) {
+    let report = match find_calls_in_context(run.start, &request, run.generation) {
         Ok(report) => report,
         Err(SearchError::NoCallDefinition) => return Ok(None),
         Err(error) => return Err(error.into()),

@@ -14,7 +14,7 @@ impl<W: Write> Output<W> {
         report: &ArchitectureReport,
         full: bool,
     ) -> anyhow::Result<()> {
-        let notices = Notices::from(cut(report));
+        let notices = Notices::from(cut(report)).with(report.worktree_notice.clone());
         let compact = if full {
             CompactFull(report).to_string()
         } else {
@@ -82,10 +82,14 @@ impl fmt::Display for CompactFull<'_> {
         for module in &report.modules {
             write!(
                 f,
-                "\nmodule {} ({} files)",
+                "\nmodule {} ({} files",
                 escaped(&module.path),
                 module.files
             )?;
+            if module.code_files < module.files {
+                write!(f, ", {} code", module.code_files)?;
+            }
+            f.write_str(")")?;
         }
         for edge in &report.edges {
             write!(
@@ -196,35 +200,41 @@ fn deps_cut(report: &ArchitectureReport) -> bool {
             .any(|reason| !matches!(*reason, "workspace_coverage" | "verification_byte_cap"))
 }
 
+/// Modules are ranked by their source files; folders of data alone are only counted.
 fn write_largest(f: &mut fmt::Formatter<'_>, modules: &[Module]) -> fmt::Result {
-    if modules.is_empty() {
-        return Ok(());
-    }
-    let mut ranked: Vec<&Module> = modules.iter().collect();
+    let mut ranked: Vec<&Module> = modules.iter().filter(|item| item.code_files > 0).collect();
     ranked.sort_by(|left, right| {
         right
-            .files
-            .cmp(&left.files)
+            .code_files
+            .cmp(&left.code_files)
             .then_with(|| left.path.cmp(&right.path))
     });
-    f.write_str("\nlargest: ")?;
     for (index, module) in ranked.into_iter().take(LARGEST_LIMIT).enumerate() {
-        if index > 0 {
-            f.write_str(", ")?;
-        }
+        let (path, files) = (escaped(&module.path), module.code_files);
         if index == 0 {
-            write!(
-                f,
-                "{} ({} {})",
-                escaped(&module.path),
-                module.files,
-                plural(module.files, "file", "files"),
-            )?;
+            let noun = plural(files, "file", "files");
+            write!(f, "\nlargest: {path} ({files} {noun})")?;
         } else {
-            write!(f, "{} ({})", escaped(&module.path), module.files)?;
+            write!(f, ", {path} ({files})")?;
         }
     }
-    Ok(())
+    write_without_code(f, modules)
+}
+
+fn write_without_code(f: &mut fmt::Formatter<'_>, modules: &[Module]) -> fmt::Result {
+    let data = modules.iter().filter(|item| item.code_files == 0);
+    let (count, files) = data.fold((0, 0), |(count, files), item| {
+        (count + 1, files + item.files)
+    });
+    if count == 0 {
+        return Ok(());
+    }
+    write!(
+        f,
+        "\nwithout code: {files} {} in {count} {}",
+        plural(files, "file", "files"),
+        plural(count, "module", "modules")
+    )
 }
 
 fn write_hubs(f: &mut fmt::Formatter<'_>, label: &str, hubs: &[Hub]) -> fmt::Result {

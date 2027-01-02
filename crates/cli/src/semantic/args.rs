@@ -153,7 +153,6 @@ impl From<DirectionArg> for WireHierarchyDirection {
 }
 
 #[derive(Args)]
-#[command(group(clap::ArgGroup::new("sweep").args(["workspace", "changed"])))]
 pub(crate) struct DiagnosticsArgs {
     /// Return only diagnostics with this severity.
     #[arg(long, value_enum)]
@@ -161,11 +160,14 @@ pub(crate) struct DiagnosticsArgs {
     /// Sweep workspace diagnostics (or pull one server with --language and no --budget).
     #[arg(long)]
     pub(super) workspace: bool,
-    /// Sweep only files that differ from HEAD: staged, unstaged and untracked.
-    #[arg(long, conflicts_with = "path")]
+    /// Sweep only files that differ from HEAD (or --base): staged, unstaged and untracked.
+    #[arg(long, conflicts_with_all = ["path", "workspace"])]
     pub(super) changed: bool,
+    /// Base Git commit-ish for --changed (defaults to HEAD).
+    #[arg(long, requires = "changed", conflicts_with_all = ["workspace", "path"], allow_hyphen_values = true)]
+    pub(super) base: Option<String>,
     /// Hard stdout byte budget for a sweep (default 65536).
-    #[arg(long, requires = "sweep", conflicts_with = "path", value_parser = |text: &str| bounded(text, 1_048_576))]
+    #[arg(long, value_parser = |text: &str| bounded(text, 1_048_576))]
     pub(super) budget: Option<usize>,
     /// Also print the findings marked likely false in compact output. JSON always keeps them.
     #[arg(long)]

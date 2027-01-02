@@ -201,9 +201,9 @@ fn import(
     if glob {
         bindings.open_scopes.push(scope);
     }
-    for name in names {
-        if let Some(name) = names::source_text(source, name) {
-            bindings.add_binding(name, scope);
+    for part_node in names {
+        if let Some(name) = names::source_text(source, part_node) {
+            bindings.bind_or_import(name, range_of(part_node), scope, false);
         }
     }
     Some(())

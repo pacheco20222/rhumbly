@@ -4,5 +4,5 @@ mod cache;
 mod config;
 mod policy;
 
-pub(super) use cache::ImportCache;
+pub(super) use cache::{ImportCache, LookupError};
 pub(super) use policy::policy;

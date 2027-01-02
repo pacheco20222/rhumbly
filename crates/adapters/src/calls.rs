@@ -14,6 +14,7 @@ pub(crate) mod script;
 
 pub(crate) use plain_scope::PlainScopes;
 pub(crate) use receiver_type::ReceiverTypes;
+pub(crate) use script::is_jsx_element;
 
 use self::path::PathPart;
 
@@ -50,7 +51,7 @@ pub(super) fn site<'tree>(
         (Language::Go, _) => return go::site(node),
         (Language::Php, _) => return php::site(node, source),
         (Language::TypeScript | Language::JavaScript | Language::Python, _) => {
-            return script::site(language, node);
+            return script::site(language, node, source);
         }
         _ => return None,
     };

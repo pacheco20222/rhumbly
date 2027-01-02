@@ -2,6 +2,7 @@
 
 mod affected;
 mod changed;
+mod compact;
 mod contracts;
 mod dependents;
 mod markers;
@@ -16,7 +17,7 @@ pub use markers::test_path;
 pub use recommendation::{TestRecommendation, TestScope};
 pub use report::*;
 
-use crate::{SearchError, deadline::Deadline, validate_bounds};
+use crate::{BudgetFormat, SearchError, deadline::Deadline, validate_bounds};
 use rhumbly_core::Freshness;
 use rhumbly_index::{IndexError, PublishedState, read_published_calls};
 use rhumbly_store::{CallSnapshot, StoreError};
@@ -62,6 +63,32 @@ pub enum ImpactError {
 
 /// Compares a pinned Git base with the working tree and reads one published caller snapshot.
 pub fn impact(start: &Path, request: &ImpactRequest) -> Result<ImpactReport, ImpactError> {
+    impact_with_format(start, request, BudgetFormat::Jsonl)
+}
+
+/// Runs impact with the selected report encoding.
+pub fn impact_with_format(
+    start: &Path,
+    request: &ImpactRequest,
+    format: BudgetFormat,
+) -> Result<ImpactReport, ImpactError> {
+    compare(start, request, Presentation::Impact(format))
+}
+
+/// Runs the shared comparison and budgets only the projected test report.
+pub fn affected_with_format(
+    start: &Path,
+    request: &ImpactRequest,
+    format: BudgetFormat,
+) -> Result<AffectedTests, ImpactError> {
+    affected_tests(&compare(start, request, Presentation::Affected(format))?)
+}
+
+fn compare(
+    start: &Path,
+    request: &ImpactRequest,
+    presentation: Presentation,
+) -> Result<ImpactReport, ImpactError> {
     validate_bounds(request.limit, request.budget_bytes)?;
     if !(1..=3).contains(&request.depth) {
         return Err(SearchError::InvalidCallDepth.into());
@@ -70,18 +97,27 @@ pub fn impact(start: &Path, request: &ImpactRequest) -> Result<ImpactReport, Imp
     let workspace = discover(start)?;
     let base = BaseTree::resolve(&workspace, &request.base)?;
     let result = read_published_calls(&workspace.root, deadline.remaining(), |_, snapshot| {
-        Ok(run(&workspace, &base, request, deadline, Some(snapshot)))
+        Ok(run(
+            &workspace,
+            &base,
+            request,
+            deadline,
+            Some(snapshot),
+            presentation,
+        ))
     });
     match result {
         Ok(PublishedState::Available { snapshot, .. }) => snapshot,
         Ok(PublishedState::Unavailable(_) | PublishedState::RootMismatch { .. }) => {
-            run(&workspace, &base, request, deadline, None)
+            run(&workspace, &base, request, deadline, None, presentation)
         }
         Err(IndexError::Store(StoreError::Interrupted)) if !request.strict => {
             let mut report = ImpactReport::new(base.revision, request.budget_bytes)?;
+            report.presentation = presentation;
+            report.limit = request.limit;
             report.truncate("query_timeout");
             report.note("stale_index");
-            report.note("no_test_markers_found");
+            report.note("test_markers_unconfirmed");
             report.finish()
         }
         Err(error) => Err(error.into()),
@@ -94,8 +130,12 @@ fn run(
     request: &ImpactRequest,
     deadline: Deadline,
     snapshot: Option<&CallSnapshot<'_>>,
+    presentation: Presentation,
 ) -> Result<ImpactReport, ImpactError> {
     let mut report = ImpactReport::new(base.revision.clone(), request.budget_bytes)?;
+    report.presentation = presentation;
+    report.limit = request.limit;
+    report.depth = request.depth;
     note_index_state(&mut report, snapshot);
     let limits = WalkLimits::default();
     let mut comparison = changed::Comparison::new(
@@ -108,7 +148,7 @@ fn run(
         limits,
     )?;
     let (roots, files) = comparison.collect()?;
-    if let Some(reason) = report.unchanged_reason().filter(|_| !deadline.expired()) {
+    if let Some(reason) = report.unchanged_reason() {
         report.note(reason);
     } else {
         dependents::collect(

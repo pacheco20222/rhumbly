@@ -15,6 +15,8 @@ Configure **MCP (`rhumbly mcp --repo <PATH>`)** when:
 - The host has no shell tool or restricts shell execution.
 - The host lazy-loads MCP tool schemas and you prefer typed JSON tool arguments over shell quoting.
 
+When an agent reads MCP results, add `"--format", "compact"` to the server arguments (`rhumbly mcp --repo <PATH> --format compact`): results are then the [compact text](mcp.md#compact-results), many times smaller than JSON. The examples below keep the default JSON.
+
 You can install the skill and standing rule alone for CLI-first use, and add the MCP server entry below only if your host needs it.
 
 ## 1. Install the CLI and index the target repository

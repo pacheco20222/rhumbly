@@ -50,6 +50,8 @@ pub struct KnowledgeResponse {
     pub revision: Option<Revision>,
     pub freshness: Freshness,
     #[serde(skip)]
+    pub worktree_notice: Option<String>,
+    #[serde(skip)]
     pub unmatched_path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial_reasons: Vec<crate::CoverageReason>,
@@ -65,6 +67,7 @@ impl KnowledgeResponse {
             generation: None,
             revision: None,
             freshness: Freshness::Unavailable,
+            worktree_notice: None,
             unmatched_path: None,
             partial_reasons: Vec::new(),
             results: Vec::new(),
@@ -134,9 +137,12 @@ pub fn knowledge(
                 request,
                 deadline,
             );
+            if let Err(error) = run.check_worktree(&snapshot.generation) {
+                return Ok(Err(error));
+            }
             run.collect();
             citations::link(&mut run, snapshot)?;
-            Ok(run.finish())
+            Ok(Ok(run.finish()))
         })?
     } else {
         match read_published(start)? {
@@ -145,8 +151,9 @@ pub fn knowledge(
                 snapshot: (generation, files),
             } => {
                 let mut run = scan::Scan::new(&workspace, &generation, &files, request, deadline);
+                run.check_worktree(&generation)?;
                 run.collect();
-                let snapshot = run.finish();
+                let snapshot = Ok(run.finish());
                 PublishedState::Available {
                     workspace,
                     snapshot,
@@ -166,12 +173,16 @@ pub fn knowledge(
 }
 
 fn finalize(
-    state: PublishedState<KnowledgeResponse>,
+    state: PublishedState<Result<KnowledgeResponse, SearchError>>,
     strict: bool,
 ) -> Result<KnowledgeResponse, SearchError> {
     let response = match state {
-        PublishedState::Available { snapshot, .. } => snapshot,
-        PublishedState::Unavailable(_) => KnowledgeResponse::unavailable(),
+        PublishedState::Available { snapshot, .. } => snapshot?,
+        PublishedState::Unavailable(_) if strict => return Err(SearchError::NoPublishedIndex),
+        PublishedState::Unavailable(_) => KnowledgeResponse {
+            worktree_notice: Some(crate::NO_INDEX_NOTICE.to_owned()),
+            ..KnowledgeResponse::unavailable()
+        },
         PublishedState::RootMismatch { index_dir, .. } => {
             return Err(SearchError::RootMismatch(index_dir));
         }

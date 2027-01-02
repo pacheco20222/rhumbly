@@ -122,7 +122,9 @@ fn graph_strict_refuses_a_stale_generation() {
         .assert()
         .code(1)
         .stdout(predicate::str::is_empty())
-        .stderr(predicate::str::contains("graph snapshot is stale"));
+        .stderr(
+            predicate::str::contains("stale").and(predicate::str::contains("run `rhumbly index`")),
+        );
 }
 
 #[test]

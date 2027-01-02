@@ -25,6 +25,7 @@ mod tests_callees_ratio;
 mod unlinked;
 
 fn notices(request: &CallRequest, report: &CallReport) -> Notices {
+    let mut notices = Notices::from(report.worktree_notice.clone());
     let (mut noun, shown) = match &report.results {
         CallResults::Refs(sites) => ("call sites", sites.len()),
         CallResults::Callers(groups) => (
@@ -35,11 +36,12 @@ fn notices(request: &CallRequest, report: &CallReport) -> Notices {
         CallResults::Path(path) => ("paths", usize::from(path.is_some())),
     };
     if report.cut_roots > 0 && report.total_results.count == 0 {
-        return Notices::from(Some(format!(
+        notices.push(format!(
             "the budget does not fit every definition of `{}`, so its calls were not all checked; raise --budget above {}",
             escaped(&request.query),
             request.budget_bytes
-        )));
+        ));
+        return notices;
     }
     if !report.text_matches.is_empty()
         || matches!(&report.results, CallResults::Refs(sites) if sites.is_empty())
@@ -63,7 +65,6 @@ fn notices(request: &CallRequest, report: &CallReport) -> Notices {
         CallResults::Refs(_) => "",
         _ => " that can be called",
     };
-    let mut notices = Notices::default();
     for name in &report.unknown_names {
         notices.push(unknown_name(
             name,
@@ -78,7 +79,14 @@ fn notices(request: &CallRequest, report: &CallReport) -> Notices {
             report.truncation_reason == Some("budget"),
         ));
     }
-    if let Some(notice) = unlinked::notice(&report.unlinked_calls) {
+    for notice in [
+        unlinked::uncalled_type(&request.query, report),
+        unlinked::notice(&report.unlinked_calls),
+        unlinked::not_linked(report),
+    ]
+    .into_iter()
+    .flatten()
+    {
         notices.push(notice);
     }
     if let Some(notice) = base_declarations(&report.base_declarations) {

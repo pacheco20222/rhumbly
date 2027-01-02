@@ -9,6 +9,9 @@ pub(crate) struct Text<'a>(pub(crate) &'a QueryReport);
 impl fmt::Display for Text<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let report = self.0;
+        for notice in &report.notices {
+            writeln!(f, "{notice}")?;
+        }
         let (count, unit) = report
             .rows
             .as_ref()
@@ -130,9 +133,6 @@ fn location(
     Ok(())
 }
 
-/// Files that are named instead of only counted, per language and kind.
-const NAMED_FILES: usize = 2;
-
 pub(crate) fn extraction_coverage_text<'a>(
     coverage: impl Iterator<Item = (&'a str, &'a LanguageCoverage)>,
 ) -> String {
@@ -141,40 +141,35 @@ pub(crate) fn extraction_coverage_text<'a>(
         scope.push(language);
         files += counts.files;
         let kinds = [
-            (counts.partial, "partly", counts.partial_paths.iter()),
-            (counts.failed, "failed", counts.failed_paths.iter()),
-            (counts.missing(), "not at all", counts.missing_paths.iter()),
+            (counts.partial, "partly", &counts.partial_paths),
+            (counts.failed, "failed", &counts.failed_paths),
+            (counts.missing(), "not at all", &counts.missing_paths),
         ];
-        let kinds: Vec<_> = kinds
-            .into_iter()
-            .filter(|(count, ..)| *count > 0)
-            .map(|(count, label, paths)| (count, label, named(count, paths)))
-            .collect();
+        let kinds: Vec<_> = kinds.into_iter().filter(|(count, ..)| *count > 0).collect();
         if let Some(((count, label, paths), rest)) = kinds.split_first() {
-            let mut text = format!(
-                "{language} {count} of {} files {label}{paths}",
-                counts.files
-            );
-            for (count, label, paths) in rest {
-                text.push_str(&format!(" and {count} {label}{paths}"));
+            let mut text = format!("{language} {count} of {} files {label}", counts.files);
+            for (count, label, _) in rest {
+                text.push_str(&format!(" and {count} {label}"));
+            }
+            // A single file is named; more are listed by `status --coverage`.
+            if *count == 1
+                && rest.is_empty()
+                && let Some(path) = paths.first()
+            {
+                text.push_str(&format!(" ({})", escaped(path.as_str())));
             }
             incomplete.push(text);
         }
     }
     match scope[..] {
-        _ if !incomplete.is_empty() => format!("  not fully parsed: {}", incomplete.join(", ")),
+        _ if !incomplete.is_empty() => format!(
+            "  not fully parsed: {}; see `rhumbly status --coverage`",
+            incomplete.join(", ")
+        ),
         [language] if files == 0 => format!("  no {language} files indexed"),
         [_, ..] if files == 0 => "  no files in a supported language indexed".to_owned(),
         _ => String::new(),
     }
-}
-
-fn named<'a>(count: usize, paths: impl Iterator<Item = &'a RelativePath>) -> String {
-    let paths: Vec<_> = paths.map(|path| escaped(path.as_str())).collect();
-    if count > NAMED_FILES || paths.is_empty() {
-        return String::new();
-    }
-    format!(" ({})", paths.join(", "))
 }
 
 #[cfg(test)]
@@ -197,9 +192,22 @@ mod tests {
         };
         assert_eq!(
             extraction_coverage_text([("rust", &rust), ("go", &go)].into_iter()),
-            "  not fully parsed: go 3 of 9 files partly and 1 failed and 3 not at all"
+            "  not fully parsed: go 3 of 9 files partly and 1 failed and 3 not at all; see `rhumbly status --coverage`"
         );
         assert_eq!(extraction_coverage_text([("rust", &rust)].into_iter()), "");
+        let one = LanguageCoverage {
+            files: 2,
+            extracted: 2,
+            partial: 1,
+            partial_paths: vec![
+                rhumbly_core::RelativePath::new("a.rs").unwrap_or_else(|_| unreachable!()),
+            ],
+            ..LanguageCoverage::default()
+        };
+        assert_eq!(
+            extraction_coverage_text([("rust", &one)].into_iter()),
+            "  not fully parsed: rust 1 of 2 files partly (a.rs); see `rhumbly status --coverage`"
+        );
         assert_eq!(extraction_coverage_text(std::iter::empty()), "");
     }
 }

@@ -8,8 +8,8 @@ mod views;
 use cache::GraphCache;
 use rhumbly_core::{Certainty, Freshness, needs_terminal_escape};
 use rhumbly_graph::{Direction, GraphError, GraphFilter, GraphLimits, GraphProjection};
-use rhumbly_index::{IndexError, PublishedState, read_published_graph, status};
-use rhumbly_search::query::QueryProjection;
+use rhumbly_index::{IndexError, PublishedState, read_published_graph};
+use rhumbly_search::{SearchError, WorktreeCheck, query::QueryProjection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -65,10 +65,8 @@ pub enum GraphRequestError {
     Timeout,
     #[error("graph unavailable; run `rhumbly index`")]
     Unavailable,
-    #[error("graph snapshot is {0}; run `rhumbly index`")]
-    Stale(&'static str),
-    #[error("graph generation changed during freshness check; retry")]
-    Changed,
+    #[error(transparent)]
+    Search(#[from] SearchError),
     #[error("missing graph generation")]
     MissingGeneration,
     #[error("graph node is outside the selected path")]
@@ -101,7 +99,8 @@ pub(crate) fn run(
     }
     let deadline = Instant::now() + Duration::from_millis(params.timeout_ms);
     let filter = graph_filter(params)?;
-    let (graph, freshness, path_matched) = load(root, deadline, params.strict, cache, &filter)?;
+    let (graph, drift, path_matched) = load(root, deadline, params.strict, cache, &filter)?;
+    let freshness = drift.freshness(Freshness::Fresh);
     let generation = graph
         .generation()
         .ok_or(GraphRequestError::MissingGeneration)?;
@@ -120,11 +119,15 @@ pub(crate) fn run(
     if !notes.is_empty() {
         fields["coverage_notes"] = json!(notes);
     }
+    let mut notices: Vec<String> = drift.notice().into_iter().collect();
     if !path_matched && let Some(path) = &params.path {
-        fields["notices"] = json!([format!(
+        notices.push(format!(
             "--path `{}` matches no indexed file",
             escaped(path)
-        )]);
+        ));
+    }
+    if !notices.is_empty() {
+        fields["notices"] = json!(notices);
     }
     Ok(fields)
 }
@@ -183,15 +186,25 @@ fn load(
     strict: bool,
     cache: Option<&GraphCache>,
     filter: &GraphFilter,
-) -> Result<(Arc<GraphProjection>, Freshness, bool), GraphRequestError> {
-    let report = status(root)?;
-    if strict && report.freshness != Freshness::Fresh {
-        return Err(GraphRequestError::Stale(report.freshness.as_str()));
-    }
+) -> Result<(Arc<GraphProjection>, WorktreeCheck, bool), GraphRequestError> {
     let state = read_published_graph(root, remaining(deadline)?, |workspace, snapshot| {
+        let drift = WorktreeCheck::compare(
+            workspace,
+            &snapshot.generation,
+            &snapshot.files,
+            deadline.saturating_duration_since(Instant::now()),
+            |path| {
+                filter
+                    .path_prefix
+                    .as_ref()
+                    .is_none_or(|filter| filter.matches(path))
+            },
+        );
+        if let Err(error) = drift.enforce(strict) {
+            return Ok(Err(error.into()));
+        }
         let projection = match cache.filter(|_| {
-            report.freshness == Freshness::Fresh
-                && report.generation == Some(snapshot.generation.id)
+            filter.path_prefix.is_none() && drift.freshness(Freshness::Fresh) == Freshness::Fresh
         }) {
             Some(cache) => cache.project(&workspace.root, snapshot),
             None => GraphProjection::from_snapshot_in_workspace(
@@ -209,23 +222,15 @@ fn load(
         });
         match projection {
             Err(GraphError::Store(error)) => Err(error),
-            result => Ok(result.map(|graph| (graph, path_matched))),
+            result => Ok(result
+                .map(|graph| (graph, drift, path_matched))
+                .map_err(GraphRequestError::from)),
         }
     })?;
     let PublishedState::Available { snapshot, .. } = state else {
         return Err(GraphRequestError::Unavailable);
     };
-    let (projection, path_matched) = snapshot?;
-    let freshness = if projection.generation().map(|generation| generation.id) == report.generation
-    {
-        report.freshness
-    } else {
-        Freshness::Partial
-    };
-    if strict && freshness != Freshness::Fresh {
-        return Err(GraphRequestError::Changed);
-    }
-    Ok((projection, freshness, path_matched))
+    snapshot
 }
 
 fn remaining(deadline: Instant) -> Result<Duration, GraphRequestError> {

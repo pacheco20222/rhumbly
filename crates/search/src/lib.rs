@@ -18,6 +18,8 @@ pub use cross_repo::cross_repo;
 mod content;
 mod coverage_reason;
 mod deadline;
+mod freshness;
+pub use freshness::{NO_INDEX_NOTICE, WorktreeCheck};
 pub mod export;
 mod grounding;
 pub mod impact;
@@ -29,9 +31,11 @@ pub mod query;
 mod sink;
 mod snippet;
 pub mod symbols;
+mod tooling;
 mod types;
 pub use coverage_reason::CoverageReason;
 mod verified;
+pub mod words;
 
 pub use application::{ApplicationRequest, ApplicationResponse, application};
 pub use budget::{BudgetFormat, result_cost};
@@ -78,6 +82,25 @@ pub const PATH_EXTRACTOR: &str = "rhumbly.path/1";
 /// Searches the published generation of the workspace discovered from `start`.
 /// Opens the index read-only and never writes.
 pub fn search(start: &Path, request: &SearchRequest) -> Result<SearchReport, SearchError> {
+    search_inner(start, request, None, None)
+}
+
+/// Performs a constituent search of a context query that already checked its pinned generation.
+pub fn search_in_context(
+    start: &Path,
+    request: &SearchRequest,
+    generation: rhumbly_store::GenerationId,
+    language: Option<rhumbly_core::Language>,
+) -> Result<SearchReport, SearchError> {
+    search_inner(start, request, Some(generation), language)
+}
+
+fn search_inner(
+    start: &Path,
+    request: &SearchRequest,
+    checked: Option<rhumbly_store::GenerationId>,
+    context_language: Option<rhumbly_core::Language>,
+) -> Result<SearchReport, SearchError> {
     validate(request)?;
     let deadline = Deadline::after(request.timeout);
     let ast = match request.mode {
@@ -106,6 +129,17 @@ pub fn search(start: &Path, request: &SearchRequest) -> Result<SearchReport, Sea
             return Err(SearchError::RootMismatch(index_dir));
         }
     };
+    if let Some(language) = context_language {
+        files.retain(|file| freshness::structural(&file.path, Some(language)));
+    }
+    let drift =
+        WorktreeCheck::unless_checked(checked, &workspace, &generation, &files, deadline, |file| {
+            path.as_ref().is_none_or(|filter| filter.matches(file))
+                && (request.mode != SearchMode::Ast
+                    || freshness::structural(file, request.language))
+                && context_language.is_none_or(|lang| freshness::structural(file, Some(lang)))
+        });
+    drift.enforce(request.strict)?;
     let unmatched_path = path.and_then(|path| {
         files.retain(|record| path.matches(&record.path));
         files.is_empty().then(|| path.original().to_owned())
@@ -113,37 +147,43 @@ pub fn search(start: &Path, request: &SearchRequest) -> Result<SearchReport, Sea
     let mut collector = Collector::new(request.format, request.limit, request.budget_bytes);
     let mut skipped = Skipped::default();
     let revision = generation.revision.as_ref();
-    if matches!(request.mode, SearchMode::Auto | SearchMode::Path) {
-        path::collect(
-            &workspace.root,
-            revision,
-            &files,
-            request,
-            &mut collector,
-            &mut skipped,
-            deadline,
-        );
+    let mut coverage = Coverage::default();
+    // Agent tooling folders come last, so that their copies and notes do not fill the limit.
+    for files in tooling::last(files) {
+        if matches!(request.mode, SearchMode::Auto | SearchMode::Path) {
+            path::collect(
+                &workspace.root,
+                revision,
+                &files,
+                request,
+                &mut collector,
+                &mut skipped,
+                deadline,
+            );
+        }
+        let scanned = match (&ast, &content_matcher) {
+            (Some(ast), _) => ast.scan(
+                &workspace.root,
+                revision,
+                &files,
+                &mut collector,
+                &mut skipped,
+                deadline,
+            )?,
+            (_, Some(matcher)) => content::scan(
+                &workspace.root,
+                revision,
+                &files,
+                matcher,
+                &mut collector,
+                &mut skipped,
+                deadline,
+            )?,
+            _ => Coverage::default(),
+        };
+        coverage.examined_files += scanned.examined_files;
+        coverage.unexamined_files += scanned.unexamined_files;
     }
-    let coverage = match (ast, &content_matcher) {
-        (Some(ast), _) => ast.scan(
-            &workspace.root,
-            revision,
-            &files,
-            &mut collector,
-            &mut skipped,
-            deadline,
-        )?,
-        (_, Some(matcher)) => content::scan(
-            &workspace.root,
-            revision,
-            &files,
-            matcher,
-            &mut collector,
-            &mut skipped,
-            deadline,
-        )?,
-        _ => Coverage::default(),
-    };
     if request.strict && skipped.stale_files > 0 {
         return Err(SearchError::Stale(skipped.stale_files));
     }
@@ -151,11 +191,12 @@ pub fn search(start: &Path, request: &SearchRequest) -> Result<SearchReport, Sea
     Ok(SearchReport {
         generation: generation.id,
         revision: generation.revision,
-        freshness: if skipped.stale_files > 0 {
-            Freshness::Partial
+        freshness: drift.freshness(if skipped.stale_files > 0 {
+            Freshness::Stale
         } else {
             Freshness::Fresh
-        },
+        }),
+        worktree_notice: drift.notice(),
         hits: collected.hits,
         truncation: collected.truncation,
         coverage,

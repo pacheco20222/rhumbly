@@ -55,7 +55,8 @@ pub(super) fn update(report: &mut ImpactReport) {
     if report.freshness != Freshness::Fresh {
         recommendation.require_full_suite("partial_or_stale_index");
     }
-    if report.tests.is_empty() {
+    let tests_found = !report.tests.is_empty() || report.omitted_tests > 0;
+    if !tests_found {
         recommendation.require_full_suite("no_impacted_tests_found");
     }
     if report
@@ -68,7 +69,7 @@ pub(super) fn update(report: &mut ImpactReport) {
     }
     for item in &report.uncertainty {
         let reason = match item.reason {
-            "no_test_markers_found" if report.tests.is_empty() => continue,
+            "no_test_markers_found" if !tests_found => continue,
             "stale_index" => "partial_or_stale_index",
             "unsupported_language_files"
             | "dynamic_calls_in_changed_files"

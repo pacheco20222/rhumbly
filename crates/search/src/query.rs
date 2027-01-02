@@ -64,9 +64,11 @@ pub enum QueryError {
     Revision(#[from] GitReadError),
     #[error("the requested revision has no published generation in this workspace")]
     RevisionUnavailable,
-    #[error("the published generation is stale: workspace HEAD changed")]
+    #[error("the published generation is stale: workspace HEAD changed; run `rhumbly index`")]
     StaleRevision,
-    #[error("query timed out before verifying the published generation")]
+    #[error(
+        "query timed out before verifying the published generation; retry with more time or run `rhumbly index`"
+    )]
     SnapshotTimeout,
     #[error("query timeout must be between 1 and {MAX_TIMEOUT_MS} milliseconds")]
     InvalidTimeout,
@@ -185,6 +187,8 @@ pub struct QueryReport {
     pub generation: Option<GenerationId>,
     pub revision: Option<Revision>,
     pub freshness: Freshness,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     pub results: Vec<QueryMatch>,
     pub truncation: QueryTruncation,
     pub budget_used: usize,
@@ -269,6 +273,7 @@ impl QueryReport {
             generation: None,
             revision: None,
             freshness: Freshness::Unavailable,
+            notices: Vec::new(),
             results: Vec::new(),
             truncation: QueryTruncation::default(),
             budget_used: 0,
@@ -325,6 +330,10 @@ pub fn query_with_projection(
             }
             return Ok(QueryReport {
                 freshness: Freshness::Partial,
+                notices: crate::WorktreeCheck::incomplete()
+                    .notice()
+                    .into_iter()
+                    .collect(),
                 truncation: QueryTruncation {
                     reason: Some("query_timeout"),
                     reasons: vec!["query_timeout"],
@@ -342,9 +351,10 @@ pub fn query_with_projection(
             ..
         } if !request.strict => Ok(QueryReport::unavailable(&request.pattern)),
         PublishedState::Available { snapshot, .. } => snapshot,
-        PublishedState::Unavailable(_) if !request.strict => {
-            Ok(QueryReport::unavailable(&request.pattern))
-        }
+        PublishedState::Unavailable(_) if !request.strict => Ok(QueryReport {
+            notices: vec![crate::NO_INDEX_NOTICE.to_owned()],
+            ..QueryReport::unavailable(&request.pattern)
+        }),
         PublishedState::Unavailable(_) => Err(SearchError::NoPublishedIndex.into()),
         PublishedState::RootMismatch { index_dir, .. } => {
             Err(SearchError::RootMismatch(index_dir).into())

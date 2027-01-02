@@ -46,6 +46,7 @@ impl ImplementationArgs {
         let report = find_implementations(repo, &request)?;
         SnapshotNotes {
             skipped: &report.skipped,
+            has_worktree_notice: report.worktree_notice.is_some(),
             coverage: &report.coverage,
             language: None,
             index_dir: &report.index_dir,

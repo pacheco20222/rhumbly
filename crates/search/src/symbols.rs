@@ -109,6 +109,8 @@ pub struct SymbolReport {
     pub revision: Option<Revision>,
     /// Freshness of the checked candidates.
     pub freshness: Freshness,
+    /// Notice about scoped worktree freshness.
+    pub worktree_notice: Option<String>,
     /// Returned definitions.
     pub results: Vec<SymbolHit>,
     /// Truncation metadata.
@@ -137,7 +139,7 @@ pub struct SymbolReport {
 
 /// Looks up published definitions without writing to the index.
 pub fn find_symbols(start: &Path, request: &SymbolRequest) -> Result<SymbolReport, SearchError> {
-    lookup(start, request, DefinitionText::Omitted)
+    lookup(start, request, DefinitionText::Omitted, None)
 }
 
 /// Looks up published definitions with bounded snippets from the verified file bytes.
@@ -145,7 +147,7 @@ pub fn find_symbols_with_snippets(
     start: &Path,
     request: &SymbolRequest,
 ) -> Result<SymbolReport, SearchError> {
-    lookup(start, request, DefinitionText::Snippet)
+    lookup(start, request, DefinitionText::Snippet, None)
 }
 
 /// Looks up published definitions with their source from the verified file bytes.
@@ -157,13 +159,23 @@ pub fn find_symbols_with_source(
         format: request.format,
         budget: request.budget_bytes,
     };
-    lookup(start, request, source)
+    lookup(start, request, source, None)
+}
+
+/// Looks up a symbol for a context query that already checked its pinned generation.
+pub fn find_symbols_in_context(
+    start: &Path,
+    request: &SymbolRequest,
+    generation: GenerationId,
+) -> Result<SymbolReport, SearchError> {
+    lookup(start, request, DefinitionText::Omitted, Some(generation))
 }
 
 fn lookup(
     start: &Path,
     request: &SymbolRequest,
     text: DefinitionText,
+    checked: Option<GenerationId>,
 ) -> Result<SymbolReport, SearchError> {
     let name = QualifiedQuery::parse(&request.query)?;
     validate_bounds(request.limit, request.budget_bytes)?;
@@ -173,7 +185,7 @@ fn lookup(
         ignore_case: request.ignore_case,
         kinds: &request.kinds,
     };
-    let (root, index_dir, snapshot) = match read_published_symbols(
+    let (workspace, snapshot) = match read_published_symbols(
         start,
         &query,
         CANDIDATE_CAP + 1,
@@ -183,30 +195,49 @@ fn lookup(
         PublishedState::Available {
             workspace,
             snapshot,
-        } => (workspace.root.clone(), workspace.index_dir(), snapshot),
+        } => (workspace, snapshot),
         PublishedState::Unavailable(_) => return Err(SearchError::NoPublishedIndex),
         PublishedState::RootMismatch { index_dir, .. } => {
             return Err(SearchError::RootMismatch(index_dir));
         }
     };
-    report(&root, index_dir, snapshot, request, &name, deadline, text)
+    report(
+        &workspace, snapshot, request, &name, deadline, text, checked,
+    )
 }
 
 fn report(
-    root: &Path,
-    index_dir: PathBuf,
+    workspace: &rhumbly_workspace::Workspace,
     mut snapshot: SymbolSnapshot,
     request: &SymbolRequest,
     name: &QualifiedQuery,
     deadline: Deadline,
     text: DefinitionText,
+    checked: Option<GenerationId>,
 ) -> Result<SymbolReport, SearchError> {
+    let (generation, files) = &snapshot.snapshot;
+    let drift = crate::WorktreeCheck::unless_checked(
+        checked,
+        workspace,
+        generation,
+        files,
+        deadline,
+        |path| crate::freshness::structural(path, request.language),
+    );
+    drift.enforce(request.strict)?;
     let missing_extractions = missing_in_scope(&snapshot.coverage, request.language);
     let partial_extractions = partial_in_scope(&snapshot.coverage, request.language);
     if request.strict && missing_extractions > 0 {
         return Err(SearchError::MissingExtractions(missing_extractions));
     }
-    let grounded = ground_candidates(root, &mut snapshot, request, name, deadline, text);
+    let grounded = ground_candidates(
+        &workspace.root,
+        &mut snapshot,
+        request,
+        name,
+        deadline,
+        text,
+    );
     if request.strict && grounded.skipped.stale_files > 0 {
         return Err(SearchError::Stale(grounded.skipped.stale_files));
     }
@@ -225,18 +256,21 @@ fn report(
     Ok(SymbolReport {
         generation: generation.id,
         revision: generation.revision,
-        freshness: if partial {
+        freshness: drift.freshness(if skipped.stale_files > 0 {
+            Freshness::Stale
+        } else if partial {
             Freshness::Partial
         } else {
             Freshness::Fresh
-        },
+        }),
+        worktree_notice: drift.notice(),
         results: collected.hits,
         truncation: collected.truncation,
         candidate_cap_hit,
         unexamined_candidates,
         missing_extractions,
         partial_extractions,
-        index_dir,
+        index_dir: workspace.index_dir(),
         coverage: snapshot.coverage,
         budget_used: collected.used,
         whole_source_cost,

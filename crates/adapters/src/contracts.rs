@@ -2,9 +2,11 @@
 
 use crate::{AdapterError, ExtractLimits, names, parse, walk};
 use rhumbly_core::{ByteRange, Extraction, Language};
-use rhumbly_workspace::git::lf_line_endings;
-use std::{borrow::Cow, collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 use tree_sitter::Node;
+
+mod tokens;
+use tokens::{append_tokens, initializer_owner, skip_initializer};
 
 /// Syntactic visibility and signature, independent of implementation text.
 #[derive(Debug)]
@@ -13,6 +15,7 @@ pub struct ContractShape {
     pub visibility: Vec<String>,
     pub signature: Vec<u8>,
     pub body: Option<Range<usize>>,
+    pub initializers: Vec<Range<usize>>,
     pub required_member: bool,
 }
 
@@ -74,7 +77,18 @@ fn shape(
     let mut signature = Vec::new();
     let mut cursor = node.walk();
     let mut body = None;
-    for child in node.children(&mut cursor) {
+    let mut initializers = Vec::new();
+    let mutable_field = language == Language::CSharp
+        && node.kind() == "field_declaration"
+        && !node.children(&mut node.walk()).any(|child| {
+            child.kind() == "modifier" && source.get(child.byte_range()) == Some(b"const")
+        });
+    let mut children = node.children(&mut cursor);
+    while let Some(child) = children.next() {
+        if child.kind() == "=" && initializer_owner(node) {
+            skip_initializer(&mut children, &mut initializers);
+            continue;
+        }
         if is_visibility(child, source) {
             continue;
         }
@@ -91,19 +105,30 @@ fn shape(
             body = Some(child.byte_range());
         }
         if child.kind() != ";" {
-            append_tokens(child, source, &mut signature, max_depth, crlf_checkout)?;
+            let collect = (mutable_field && child.kind() == "variable_declaration"
+                || node.kind() == "property_declaration" && child.kind() == "property_element")
+                .then_some(&mut initializers);
+            append_tokens(
+                child,
+                source,
+                &mut signature,
+                max_depth,
+                crlf_checkout,
+                collect,
+            )?;
         }
     }
     if node.child_count() == 0 {
-        append_tokens(node, source, &mut signature, max_depth, crlf_checkout)?;
+        append_tokens(node, source, &mut signature, max_depth, crlf_checkout, None)?;
     }
     Ok(ContractShape {
-        surface: is_surface(language, node, &visibility),
+        surface: is_surface(language, node, &visibility, source),
         visibility,
         signature,
         required_member: body.is_none()
             && (owner_is(node, "trait_item") || owner_is(node, "interface_declaration")),
         body,
+        initializers,
     })
 }
 
@@ -138,7 +163,7 @@ fn visibility(language: Language, node: Node<'_>, source: &[u8]) -> Vec<String> 
     modifiers
 }
 
-fn is_surface(language: Language, node: Node<'_>, visibility: &[String]) -> bool {
+fn is_surface(language: Language, node: Node<'_>, visibility: &[String], source: &[u8]) -> bool {
     match language {
         Language::Rust => {
             !visibility.is_empty()
@@ -159,6 +184,22 @@ fn is_surface(language: Language, node: Node<'_>, visibility: &[String]) -> bool
                     .any(|value| matches!(value.as_str(), "public" | "protected" | "internal"))
                 || node.kind() == "parameter" && owner_is(node, "record_declaration")
         }
+        Language::TypeScript | Language::JavaScript
+            if matches!(node.kind(), "public_field_definition" | "field_definition") =>
+        {
+            let name = node
+                .child_by_field_name("name")
+                .or_else(|| node.child_by_field_name("property"));
+            !name.is_some_and(|name| name.kind() == "private_property_identifier")
+                && !node.children(&mut node.walk()).any(|child| {
+                    child.kind() == "accessibility_modifier"
+                        && source.get(child.byte_range()) == Some(b"private")
+                })
+        }
+        Language::Go if matches!(node.kind(), "var_spec" | "const_spec") => node
+            .children_by_field_name("name", &mut node.walk())
+            .filter_map(|name| names::source_text(source, name))
+            .any(|name| name.chars().next().is_some_and(char::is_uppercase)),
         Language::TypeScript | Language::JavaScript | Language::Python | Language::Go => false,
         Language::Php => {
             matches!(
@@ -230,41 +271,4 @@ fn implementation(parent: Node<'_>, child: Node<'_>) -> bool {
         && child.kind() != "accessor_list"
         && child.kind() != "enum_member_declaration_list")
         || child.kind() == "arrow_expression_clause"
-}
-
-fn append_tokens(
-    node: Node<'_>,
-    source: &[u8],
-    output: &mut Vec<u8>,
-    depth: usize,
-    crlf_checkout: bool,
-) -> Result<(), AdapterError> {
-    let depth = depth.checked_sub(1).ok_or(AdapterError::ParseFailed)?;
-    if node.is_extra() || matches!(node.kind(), "comment" | "line_comment" | "block_comment") {
-        return Ok(());
-    }
-    if node.kind() == "accessor_list" || node.kind() == "accessor_declaration" {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if !implementation(node, child) && child.kind() != ";" {
-                append_tokens(child, source, output, depth, crlf_checkout)?;
-            }
-        }
-    } else if node.child_count() == 0 || node.kind().contains("string") {
-        if let Some(bytes) = source.get(node.byte_range()) {
-            let bytes = if crlf_checkout {
-                lf_line_endings(bytes)
-            } else {
-                Cow::Borrowed(bytes)
-            };
-            output.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-            output.extend_from_slice(&bytes);
-        }
-    } else {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            append_tokens(child, source, output, depth, crlf_checkout)?;
-        }
-    }
-    Ok(())
 }

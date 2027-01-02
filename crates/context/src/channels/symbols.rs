@@ -1,8 +1,11 @@
-use crate::{Anchor, Channel, ContextError, Run, Seed, Term, TermKind, channels::term_evidence};
+use crate::{
+    Anchor, Channel, ContextError, Run, Seed, Term, TermKind,
+    channels::{NATURAL_LANGUAGE_WEIGHT, is_prose, lowercase_word, term_evidence},
+};
 use rhumbly_search::{
     BudgetFormat, MAX_BUDGET_BYTES, TruncationReason,
-    calls::{CallLimits, CallQuery, CallRequest, CallResults, find_calls},
-    symbols::{SymbolHit, SymbolReport, SymbolRequest, find_symbols},
+    calls::{CallLimits, CallQuery, CallRequest, CallResults, find_calls_in_context},
+    symbols::{SymbolHit, SymbolReport, SymbolRequest, find_symbols_in_context},
 };
 use std::collections::BTreeSet;
 
@@ -27,6 +30,7 @@ pub(crate) struct SymbolOutcome {
 
 /// Looks up each identifier and qualified term, exact case first.
 pub(crate) fn symbols(run: &mut Run<'_>, terms: &[Term]) -> Result<SymbolOutcome, ContextError> {
+    let prose = is_prose(terms);
     let mut outcome = SymbolOutcome::default();
     let mut probes = 0;
     for term in terms
@@ -56,19 +60,24 @@ pub(crate) fn symbols(run: &mut Run<'_>, terms: &[Term]) -> Result<SymbolOutcome
         );
         outcome
             .seeds
-            .extend(seeds_for(term, report.results, generic));
+            .extend(seeds_for(term, report.results, generic, prose));
     }
     Ok(outcome)
 }
 
-fn seeds_for(term: &Term, hits: Vec<SymbolHit>, generic: bool) -> Vec<Seed> {
+fn seeds_for(term: &Term, hits: Vec<SymbolHit>, generic: bool, prose: bool) -> Vec<Seed> {
     let count = hits.len();
+    let ordinary = prose && term.kind == TermKind::Identifier && lowercase_word(&term.text);
     hits.into_iter()
         .enumerate()
         .map(|(index, hit)| {
             let mut evidence = term_evidence(Channel::Symbol, &term.text, index + 1, generic);
             evidence.identity = term.kind == TermKind::Qualified;
+            if ordinary {
+                evidence.weight *= NATURAL_LANGUAGE_WEIGHT;
+            }
             evidence.exact_name = term.kind == TermKind::Identifier
+                && !ordinary
                 && !generic
                 && count <= EXACT_NAME_MAX_HITS
                 && hit.name == term.text;
@@ -130,7 +139,11 @@ fn request(
         strict: run.request.strict,
         timeout,
     };
-    Ok(Some(find_symbols(run.start, &request)?))
+    Ok(Some(find_symbols_in_context(
+        run.start,
+        &request,
+        run.generation,
+    )?))
 }
 
 /// Whether the name has at least [`REFS_GENERIC_THRESHOLD`] call sites.
@@ -155,7 +168,7 @@ fn high_degree(run: &mut Run<'_>, term: &Term) -> Result<bool, ContextError> {
             ..CallLimits::default()
         },
     };
-    let report = find_calls(run.start, &request)?;
+    let report = find_calls_in_context(run.start, &request, run.generation)?;
     if !run.accept(report.generation)? {
         return Ok(false);
     }

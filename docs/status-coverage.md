@@ -18,6 +18,9 @@ contribute their own counts. References are syntactic call sites.
   are supported paths without a stored result for the active extractor version.
   Schema 8 does not distinguish unpersisted timeout, resource-limit, or read
   failure reasons in this count.
+- Rows with incomplete files add `partial_paths` and `failed_paths`: the first
+  100 of each in path order, against the totals `partial_files` and
+  `error_files`. Compact output names 20 per language, then `and N more`.
 - The `unsupported` row groups indexed paths without a structural extractor,
   including non-source files. Its extractor ID is null.
 

@@ -5,7 +5,7 @@ use super::{
     search::{BudgetFields, SkippedFields, SnapshotFields, TruncationFields},
     symbols::{CoverageCount, ResultFields},
 };
-use rhumbly_core::{Certainty, SymbolKind};
+use rhumbly_core::{Certainty, Language, SymbolKind};
 use rhumbly_search::implementations::{
     Implementation, ImplementationReport, ImplementationRequest, split_directory,
 };
@@ -64,7 +64,17 @@ impl<W: Write> Output<W> {
             &report.truncation,
             (request.limit, request.budget_bytes, report.budget_used),
         );
-        let mut notices = Notices::from(cut.notice());
+        let mut notices = Notices::from(cut.notice()).with(report.worktree_notice.clone());
+        let go_interface = report.targets.iter().any(|hit| {
+            hit.language == Language::Go
+                && matches!(hit.kind, SymbolKind::Interface | SymbolKind::Method)
+        });
+        if go_interface {
+            notices.push(
+                "Go implicit interface implementations are not resolved; no result here does not mean there is no implementation"
+                    .to_owned(),
+            );
+        }
         if report.targets.is_empty()
             && !request.query.starts_with('@')
             && report.freshness != rhumbly_core::Freshness::Stale
@@ -109,9 +119,17 @@ fn compact(report: &ImplementationReport) -> String {
         report.resolution.as_str(),
         report.generation,
         report.freshness.as_str(),
-        super::coverage_note(&report.coverage, None)
+        super::coverage_note(
+            &report.coverage,
+            &report.targets.iter().map(|hit| hit.language).collect(),
+            report.freshness == rhumbly_core::Freshness::Partial,
+            // The report does not say whether the name is known, so its files stay named.
+            true,
+        )
     );
-    text.push_str(&changed_files(&report.skipped));
+    if report.worktree_notice.is_none() {
+        text.push_str(&changed_files(&report.skipped));
+    }
     if let Some(reason) = report.truncation.reason {
         let _ = write!(text, " (truncated: {})", reason.as_str());
     }

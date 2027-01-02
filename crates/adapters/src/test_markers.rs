@@ -2,7 +2,7 @@ mod health;
 
 use super::{AdapterError, ExtractLimits, parse};
 use rhumbly_core::{ByteRange, Language};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tree_sitter::{Node, Tree};
 
 /// A parsed source file for inspecting source-local test attributes.
@@ -44,6 +44,42 @@ impl<'a> TestMarkers<'a> {
         if node.start_byte() != start || node.end_byte() != end {
             return false;
         }
+        self.marked_node(node)
+    }
+
+    /// Whether a bounded scan found any marker in this parsed file.
+    pub fn any(&self, timeout: Duration) -> Option<bool> {
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        let started = Instant::now();
+        for _ in 0..100_000 {
+            if started.elapsed() >= timeout {
+                return None;
+            }
+            if self.marked_node(cursor.node()) {
+                return Some(true);
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return (!root.has_error()).then_some(false);
+                }
+            }
+        }
+        None
+    }
+
+    /// Finds plainly named JavaScript and TypeScript test registrations.
+    pub fn script_cases(&self, timeout: Duration) -> (Vec<(ByteRange, String)>, bool) {
+        if !matches!(self.language, Language::TypeScript | Language::JavaScript) {
+            return (Vec::new(), true);
+        }
+        crate::test_markers_script::cases(self.source, self.tree.root_node(), timeout)
+    }
+
+    fn marked_node(&self, node: Node<'_>) -> bool {
         match self.language {
             Language::Rust if node.kind() == "function_item" => self.rust(node),
             Language::CSharp
@@ -63,7 +99,17 @@ impl<'a> TestMarkers<'a> {
             {
                 self.php(node)
             }
-            Language::TypeScript | Language::JavaScript => {
+            Language::TypeScript | Language::JavaScript
+                if matches!(
+                    node.kind(),
+                    "function_declaration"
+                        | "generator_function_declaration"
+                        | "method_definition"
+                        | "class_declaration"
+                        | "variable_declarator"
+                        | "call_expression"
+                ) =>
+            {
                 crate::test_markers_script::javascript(self.source, node)
             }
             Language::Go => crate::test_markers_go::has(self.source, node),

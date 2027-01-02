@@ -13,12 +13,24 @@ impl DiagnosticsArgs {
         output: &mut Output<impl Write>,
         mcp: Option<&Session>,
     ) -> anyhow::Result<()> {
+        let folder_sweep = !self.workspace
+            && !self.changed
+            && self.live.path.as_ref().is_some_and(|path| {
+                rhumbly_workspace::discover(repo)
+                    .ok()
+                    .and_then(|ws| rhumbly_workspace::entry_presence(&ws.root, path).ok())
+                    == Some(rhumbly_workspace::EntryPresence::Directory)
+            });
         let workspace_sweep = self.workspace
             && (self.budget.is_some()
                 || (self.live.path.is_none() && self.live.language.is_none()));
-        if mcp.is_none() && (self.changed || workspace_sweep) {
+        if folder_sweep || (mcp.is_none() && (self.changed || workspace_sweep)) {
             return super::workspace_diagnostics::run(self, repo, output);
         }
+        anyhow::ensure!(
+            self.budget.is_none() || self.workspace || self.changed,
+            "--budget requires --workspace, --changed, or a directory --path"
+        );
         let (workspace, config, source) =
             self.live.prepare(repo, self.workspace, !self.workspace)?;
         let path = self.live.path.as_ref();

@@ -1,4 +1,4 @@
-use super::{Definition, Evidence, ImpactError, ImpactReport};
+use super::{Definition, Evidence, ImpactError, ImpactReport, markers};
 use crate::{calls::FILE_DEFINITION_CAP, deadline::Deadline};
 use rhumbly_adapters::{
     ContractShape, ContractShapes, ExtractLimits, extract_contracts, extractor_for,
@@ -25,10 +25,12 @@ pub(super) struct Declaration {
     pub fact: Definition,
     range: ByteRange,
     contract: Option<Arc<ContractShape>>,
+    pub marked_test: bool,
 }
 
 pub(super) struct Declarations {
     pub items: Vec<Declaration>,
+    pub script_cases: Vec<(ByteRange, String)>,
     complete: bool,
     /// Compare declaration bytes with CRLF read as LF.
     crlf_checkout: bool,
@@ -38,6 +40,7 @@ impl Declarations {
     pub(super) fn empty() -> Self {
         Self {
             items: Vec::new(),
+            script_cases: Vec::new(),
             complete: true,
             crlf_checkout: false,
         }
@@ -71,6 +74,22 @@ pub(super) fn read(
     if !complete {
         report.truncate("partial_extraction");
     }
+    let markers = markers::supports_markers(language, source.path)
+        .then(|| markers::parse(language, source.bytes, deadline))
+        .and_then(|result| match result {
+            Ok(markers) => Some(markers),
+            Err(_) => {
+                report.truncate("test_markers_unavailable");
+                None
+            }
+        });
+    let (script_cases, cases_complete) = markers.as_ref().map_or_else(
+        || (Vec::new(), true),
+        |markers| markers.script_cases(deadline.remaining()),
+    );
+    if !cases_complete {
+        report.truncate("test_markers_unavailable");
+    }
     if let Some(snapshot) = snapshot.filter(|_| complete) {
         match snapshot.file_definitions(source.path, language, FILE_DEFINITION_CAP) {
             Ok(scan)
@@ -84,13 +103,16 @@ pub(super) fn read(
                         row.symbol.file_hash == source.hash && row.status == ExtractionState::Ok
                     }) =>
             {
-                return Ok(from_rows(
+                let mut declarations = from_rows(
                     source,
                     language,
                     scan.definitions,
                     contracts,
+                    markers.as_ref(),
                     report,
-                ));
+                );
+                declarations.script_cases = script_cases;
+                return Ok(declarations);
             }
             Err(StoreError::Interrupted) => return Ok(unavailable(report, "query_timeout")),
             Err(error) => return Err(error.into()),
@@ -112,8 +134,9 @@ pub(super) fn read(
                 symbol,
             )
         });
-    let mut declarations = from_rows(source, language, rows, contracts, report);
+    let mut declarations = from_rows(source, language, rows, contracts, markers.as_ref(), report);
     declarations.complete &= complete;
+    declarations.script_cases = script_cases;
     Ok(declarations)
 }
 
@@ -157,6 +180,7 @@ fn unavailable(report: &mut ImpactReport, detail: &'static str) -> Declarations 
     report.truncate(detail);
     Declarations {
         items: Vec::new(),
+        script_cases: Vec::new(),
         complete: false,
         crlf_checkout: false,
     }
@@ -167,6 +191,7 @@ fn from_rows(
     language: Language,
     rows: impl IntoIterator<Item = CallDefinition>,
     contracts: ContractShapes,
+    markers: Option<&rhumbly_adapters::TestMarkers<'_>>,
     report: &mut ImpactReport,
 ) -> Declarations {
     let mut found = Declarations::empty();
@@ -202,6 +227,7 @@ fn from_rows(
             fact,
             range,
             contract,
+            marked_test: markers.is_some_and(|markers| markers.has(range)),
         });
     }
     found

@@ -232,7 +232,7 @@ fn a_file_changed_since_the_index_is_not_shown_and_is_counted() {
     fs::write(repo.path().join("a.rs"), "fn same() { new(); }\n").expect("change source");
     let text = rhumbly(repo.path(), &["symbol", "same", "--source"]);
     assert_eq!(numbered(&text), ["1\tfn same() { kept(); }"], "{text}");
-    assert!(text.contains("changed since indexing: 1 files (a.rs)"));
+    assert!(text.starts_with("index is behind the worktree: 0 added, 1 modified, 0 deleted"));
 }
 
 #[test]

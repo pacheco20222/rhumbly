@@ -21,6 +21,8 @@ pub struct GenerationFacts {
     pub truncated: bool,
     /// Reasons this generation may be incomplete for comparison.
     pub incomplete_reasons: Vec<String>,
+    /// Whether the symbols can be compared even when the edges cannot.
+    pub symbols_comparable: bool,
 }
 
 /// A structural definition suitable for stable-identity comparisons.
@@ -184,12 +186,8 @@ impl Store {
         let after = facts::generation_facts(&tx, to, restrict_candidates.then_some(from))?;
         let (before, after) = match (before, after) {
             (Some(mut before), Some(after)) => {
-                if before.truncated {
-                    before
-                        .incomplete_reasons
-                        .push("older generation facts exceeded a collection limit".to_owned());
-                }
                 if extractors_changed {
+                    before.symbols_comparable = false;
                     before
                         .incomplete_reasons
                         .push("extractor set changed between generations".to_owned());

@@ -87,6 +87,7 @@ impl KnowledgeArgs {
         output.emit_path_filtered(
             "rhumbly.knowledge.v1",
             response.unmatched_path.as_deref(),
+            response.worktree_notice.clone(),
             &response,
             format_args!("{compact}"),
         )

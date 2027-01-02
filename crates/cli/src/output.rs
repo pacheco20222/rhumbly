@@ -4,7 +4,12 @@ use rhumbly_core::{Language, Revision, needs_terminal_escape};
 use rhumbly_index::{InitReport, WorkspaceKind};
 use rhumbly_search::{BudgetFormat, symbols::LanguageCoverage};
 use serde::Serialize;
-use std::{collections::BTreeMap, fmt, io::Write, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    io::Write,
+    path::Path,
+};
 
 mod affected;
 mod app;
@@ -15,7 +20,6 @@ mod deps;
 mod diff;
 mod export;
 mod impact;
-mod impact_summary;
 mod implementations;
 mod import;
 mod index;
@@ -64,6 +68,14 @@ impl<W: Write> Output<W> {
 
     pub(super) fn format(&self) -> OutputFormat {
         self.format
+    }
+
+    pub(super) fn empty_like(&self) -> Output<Vec<u8>> {
+        Output {
+            writer: Vec::new(),
+            format: self.format,
+            compact_json: self.compact_json,
+        }
     }
 
     /// Format a byte budget must be charged for.
@@ -119,12 +131,13 @@ impl<W: Write> Output<W> {
         &mut self,
         schema: &'static str,
         unmatched_path: Option<&str>,
+        worktree_notice: Option<String>,
         fields: impl Serialize,
         compact: fmt::Arguments<'_>,
     ) -> anyhow::Result<()> {
         self.emit_with(
             schema,
-            &notice::unmatched_path(unmatched_path),
+            &notice::unmatched_path(unmatched_path).with(worktree_notice),
             fields,
             compact,
         )
@@ -158,6 +171,15 @@ impl<W: Write> Output<W> {
     }
 }
 
+/// `  3 indexed  1 partial`: compact counters, without those that are zero.
+fn nonzero(counts: &[(u64, &str)]) -> String {
+    counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| format!("  {count} {label}"))
+        .collect()
+}
+
 /// Names the files a lookup left out because they no longer match the index.
 fn changed_files(skipped: &rhumbly_search::Skipped) -> String {
     if skipped.stale_files == 0 {
@@ -181,17 +203,55 @@ fn changed_files(skipped: &rhumbly_search::Skipped) -> String {
     )
 }
 
-/// What the index could not parse in the languages asked about.
+/// What the index could not parse in the languages that can hide a result of the query: those in
+/// `asked`, or every one when `asked` is empty. A `partial` report never looks complete.
 fn coverage_note(
     coverage: &BTreeMap<Language, LanguageCoverage>,
-    language: Option<Language>,
+    asked: &BTreeSet<Language>,
+    partial: bool,
+    found: bool,
 ) -> String {
-    rhumbly_daemon::extraction_coverage_text(
-        coverage
-            .iter()
-            .filter(|(candidate, _)| language.is_none_or(|selected| selected == **candidate))
-            .map(|(candidate, counts)| (candidate.as_str(), counts)),
-    )
+    // With no result and no language to go by, a list of files of every language helps nobody.
+    if !found && asked.is_empty() {
+        return coverage_count(coverage);
+    }
+    // JavaScript and TypeScript files call each other.
+    let family = [Language::JavaScript, Language::TypeScript];
+    let involved = |language: &Language| {
+        asked.is_empty()
+            || asked.contains(language)
+            || (family.contains(language) && family.iter().any(|member| asked.contains(member)))
+    };
+    let note = |selected: &dyn Fn(&Language) -> bool| {
+        rhumbly_daemon::extraction_coverage_text(
+            coverage
+                .iter()
+                .filter(|(language, _)| selected(language))
+                .map(|(language, counts)| (language.as_str(), counts)),
+        )
+    };
+    let text = note(&involved);
+    if text.is_empty() && partial && !note(&|_| true).is_empty() {
+        let names: Vec<_> = asked.iter().map(|language| language.as_str()).collect();
+        return format!("  {} fully parsed, other languages not", names.join(", "));
+    }
+    text
+}
+
+/// How many indexed files were not fully parsed, without naming any.
+fn coverage_count(coverage: &BTreeMap<Language, LanguageCoverage>) -> String {
+    let files: usize = coverage.values().map(|counts| counts.files).sum();
+    let incomplete: usize = coverage
+        .values()
+        .map(|counts| counts.partial + counts.failed + counts.missing())
+        .sum();
+    match (files, incomplete) {
+        (0, _) => "  no files in a supported language indexed".to_owned(),
+        (_, 0) => String::new(),
+        _ => format!(
+            "  {incomplete} of {files} files not fully parsed; see `rhumbly status --coverage`"
+        ),
+    }
 }
 
 /// Freshness with the reasons behind it, such as `partial (extraction limit: large.md)`.

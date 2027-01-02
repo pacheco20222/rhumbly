@@ -16,6 +16,8 @@ pub struct OutlineReport {
     pub revision: Option<Revision>,
     /// Freshness and extraction completeness for this file.
     pub freshness: Freshness,
+    /// Notice about scoped worktree freshness.
+    pub worktree_notice: Option<String>,
     /// Bounded definitions in source order.
     pub results: Vec<SymbolHit>,
     /// Reason and count when results are omitted.
@@ -37,13 +39,22 @@ pub fn outline(
     let language = language_for_path(path).ok_or(SearchError::UnsupportedOutlineLanguage)?;
     let deadline = Deadline::after(timeout);
     let state = read_published_graph(start, timeout, |workspace, snapshot| {
+        let drift = crate::WorktreeCheck::compare(
+            workspace,
+            &snapshot.generation,
+            &snapshot.files,
+            deadline.remaining(),
+            |candidate| candidate == path,
+        );
+        let generation = snapshot.generation.id;
+        let revision = snapshot.generation.revision.clone();
         let Some(file) = snapshot
             .files
             .binary_search_by(|file| file.path.cmp(path))
             .ok()
             .map(|index| &snapshot.files[index])
         else {
-            return Ok(None);
+            return Ok((generation, revision, None, None, drift, false));
         };
         let mut bytes = Vec::new();
         let verified = file
@@ -58,26 +69,37 @@ pub fn outline(
                 ))
             })
             .transpose()?;
-        Ok(Some((
-            snapshot.generation.id,
-            snapshot.generation.revision.clone(),
+        Ok((
+            generation,
+            revision,
             extraction,
             verified.then_some(bytes),
-        )))
+            drift,
+            true,
+        ))
     })?;
-    let (generation, revision, extraction, bytes) = match state {
-        PublishedState::Available {
-            snapshot: Some(snapshot),
-            ..
-        } => snapshot,
-        PublishedState::Available { snapshot: None, .. } => {
-            return Err(SearchError::OutlinePathMissing);
-        }
+    let (generation, revision, extraction, bytes, drift, indexed) = match state {
+        PublishedState::Available { snapshot, .. } => snapshot,
         PublishedState::Unavailable(_) => return Err(SearchError::NoPublishedIndex),
         PublishedState::RootMismatch { index_dir, .. } => {
             return Err(SearchError::RootMismatch(index_dir));
         }
     };
+    if !indexed {
+        if drift.complete() && drift.freshness(Freshness::Fresh) == Freshness::Fresh {
+            return Err(SearchError::OutlinePathMissing);
+        }
+        let collected = Collector::<SymbolHit>::new(format, limit, budget).finish(0);
+        return Ok(OutlineReport {
+            generation,
+            revision,
+            freshness: drift.freshness(Freshness::Fresh),
+            worktree_notice: drift.notice(),
+            results: collected.hits,
+            truncation: collected.truncation,
+            budget_used: collected.used,
+        });
+    }
     let (complete, scan) = extraction.ok_or(SearchError::OutlinePathUnverified)?;
     let invalid = scan.invalid > 0;
     let capped = scan.cap_hit;
@@ -99,11 +121,12 @@ pub fn outline(
     Ok(OutlineReport {
         generation,
         revision,
-        freshness: if complete && !invalid && !invalid_rows {
+        worktree_notice: drift.notice(),
+        freshness: drift.freshness(if complete && !invalid && !invalid_rows {
             Freshness::Fresh
         } else {
             Freshness::Partial
-        },
+        }),
         results: collected.hits,
         truncation: collected.truncation,
         budget_used: collected.used,

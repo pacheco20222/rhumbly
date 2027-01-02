@@ -389,3 +389,70 @@ fn mcp_deps_matches_cli_json_for_the_same_query() {
         serde_json::from_str(&cli_json(repo.path(), &["deps", "shared"])).expect("CLI report");
     assert_eq!(mcp, cli);
 }
+
+#[path = "mcp/freshness.rs"]
+mod freshness;
+
+fn compact_session(repo: &Path, requests: &[Value]) -> Vec<Value> {
+    let input: String = requests
+        .iter()
+        .map(|request| format!("{request}\n"))
+        .collect();
+    let result = rhumbly(repo)
+        .args(["--format", "compact", "mcp"])
+        .write_stdin(input)
+        .assert()
+        .success();
+    String::from_utf8(result.get_output().stdout.clone())
+        .expect("utf-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("json line"))
+        .collect()
+}
+
+fn cli_compact(repo: &Path, args: &[&str]) -> (String, String) {
+    let result = rhumbly(repo).args(args).assert().success();
+    let output = result.get_output();
+    let utf8 = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).expect("utf-8");
+    (utf8(&output.stdout), utf8(&output.stderr))
+}
+
+#[test]
+fn an_explicit_compact_format_returns_the_cli_compact_text_within_its_budget() {
+    let repo = indexed_repo();
+    let responses = compact_session(
+        repo.path(),
+        &[
+            call(1, "callers", json!({"query": "reload"})),
+            call(2, "symbol", json!({"query": "reload", "budget": 150})),
+        ],
+    );
+    for (id, args) in [
+        (1, &["callers", "reload"][..]),
+        (2, &["symbol", "reload", "--budget", "150"][..]),
+    ] {
+        let (stdout, _) = cli_compact(repo.path(), args);
+        assert_eq!(text(response_for(&responses, id)), stdout);
+    }
+    let json = session(
+        repo.path(),
+        &[call(1, "callers", json!({"query": "reload"}))],
+    );
+    assert!(serde_json::from_str::<Value>(text(response_for(&json, 1))).is_ok());
+    assert!(text(response_for(&responses, 1)).len() < text(response_for(&json, 1)).len());
+}
+
+#[test]
+fn compact_results_carry_the_warnings_the_cli_prints_to_stderr() {
+    let repo = indexed_repo();
+    let oversized = format!("pub fn huge() {{}}\n//{}\n", "x".repeat(1_100_000));
+    fs::write(repo.path().join("huge.rs"), oversized).expect("write oversized file");
+    rhumbly(repo.path()).arg("index").assert().success();
+    let request = call(1, "symbol", json!({"query": "reload"}));
+    let (stdout, stderr) = cli_compact(repo.path(), &["symbol", "reload"]);
+    assert!(stderr.contains("warning: missing extractions"), "{stderr}");
+    let compact = compact_session(repo.path(), std::slice::from_ref(&request));
+    assert_eq!(text(response_for(&compact, 1)), format!("{stderr}{stdout}"));
+    let json = session(repo.path(), &[request]);
+    assert!(serde_json::from_str::<Value>(text(response_for(&json, 1))).is_ok());
+}

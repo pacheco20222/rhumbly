@@ -23,9 +23,8 @@ pub(super) fn graph(
                 | GraphRequestError::NodeNotFound
                 | GraphRequestError::AmbiguousNode => ErrorCode::InvalidRequest,
                 GraphRequestError::Timeout => ErrorCode::Timeout,
-                GraphRequestError::Unavailable
-                | GraphRequestError::Stale(_)
-                | GraphRequestError::Changed => ErrorCode::StaleSnapshot,
+                GraphRequestError::Unavailable => ErrorCode::StaleSnapshot,
+                GraphRequestError::Search(ref error) => super::errors::map_search(error),
                 GraphRequestError::Index(ref index) => super::errors::map_index(index),
                 _ => ErrorCode::Internal,
             };

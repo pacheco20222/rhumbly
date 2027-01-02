@@ -157,7 +157,7 @@ fn modified_files_are_excluded_and_strict_lookup_refuses_them() {
             "json",
         ],
     );
-    assert_eq!(report["snapshot"]["freshness"], "partial");
+    assert_eq!(report["snapshot"]["freshness"], "stale");
     assert_eq!(hits(&report).len(), 1);
     assert_eq!(hits(&report)[0]["path"], "second.cs");
     rhumbly(repo.path(), &["symbol", "Repository", "--strict"])

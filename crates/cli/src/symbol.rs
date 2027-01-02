@@ -1,4 +1,8 @@
-use crate::{TimeoutArg, bounded, diagnostics::SnapshotNotes, output::Output};
+use crate::{
+    TimeoutArg, bounded,
+    diagnostics::{self, SnapshotNotes},
+    output::Output,
+};
 use clap::ValueEnum;
 use rhumbly_core::{Language, RelativePath, SymbolKind};
 use rhumbly_search::{
@@ -115,6 +119,7 @@ pub(super) fn run_outline(
 fn warn(request: &SymbolRequest, report: &SymbolReport) {
     SnapshotNotes {
         skipped: &report.skipped,
+        has_worktree_notice: report.worktree_notice.is_some(),
         coverage: &report.coverage,
         language: request.language,
         index_dir: &report.index_dir,
@@ -122,10 +127,10 @@ fn warn(request: &SymbolRequest, report: &SymbolReport) {
     }
     .warn();
     if let (true, Some(cost)) = (report.results.is_empty(), report.first_result_cost) {
-        eprintln!(
+        diagnostics::say(format!(
             "hint: budget of {} bytes admits no result; the first needs at least {cost} bytes",
             request.budget_bytes
-        );
+        ));
     }
 }
 

@@ -62,7 +62,7 @@ impl<'a> ExpandFields<'a> {
             snapshot: ExpandSnapshot {
                 generation: report.generation,
                 revision: report.revision.as_ref(),
-                freshness: Freshness::Fresh,
+                freshness: report.freshness,
                 verification: "emitted_range",
             },
             path: report.path.as_str(),

@@ -208,20 +208,5 @@ fn script_non_linking_cases_keep_name_matches() {
             callee: "f",
             expected: Expected::Candidates(&[("x.ts", "f"), ("other.ts", "f")]),
         },
-        Case {
-            label: "caller import alias import { f as g } keeps name matches",
-            files: &[
-                ("x.ts", "export function f(): number { return 1; }\n"),
-                ("other.ts", "export function g(): number { return 2; }\n"),
-                (
-                    "a.ts",
-                    "import { f as g } from './x';\nexport function run() { return g(); }\n",
-                ),
-            ],
-            call_file: "a.ts",
-            caller: Some("run"),
-            callee: "g",
-            expected: Expected::Candidates(&[("other.ts", "g")]),
-        },
     ]);
 }

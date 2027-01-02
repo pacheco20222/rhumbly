@@ -1,7 +1,7 @@
 use crate::{TimeoutArg, bounded, output::Output};
 use rhumbly_search::{
     DEFAULT_BUDGET_BYTES, DEFAULT_LIMIT, MAX_BUDGET_BYTES, MAX_LIMIT,
-    impact::{ImpactRequest, affected_tests, impact},
+    impact::{ImpactRequest, affected_with_format},
 };
 use std::{io::Write, path::Path};
 
@@ -28,7 +28,7 @@ pub(super) struct TestsArgs {
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_parser = |text: &str| bounded(text, MAX_LIMIT))]
     limit: usize,
 
-    /// Byte budget for the underlying impact report, including uncertainty and the final newline.
+    /// Byte budget for the test report, including uncertainty and the final newline.
     #[arg(long, default_value_t = DEFAULT_BUDGET_BYTES, value_parser = |text: &str| bounded(text, MAX_BUDGET_BYTES))]
     budget: usize,
 
@@ -53,7 +53,7 @@ impl TestsArgs {
             strict: self.strict,
             timeout: self.timeout.get(),
         };
-        let report = impact(repo, &request)?;
-        output.affected(&affected_tests(&report)?, self.budget)
+        let report = affected_with_format(repo, &request, output.budget_format())?;
+        output.affected(&report, self.budget)
     }
 }

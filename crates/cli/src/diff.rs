@@ -8,10 +8,10 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 mod compare;
 use compare::{FileSummary, compare_edges, compare_symbols};
 
-const MAX_DIFF_LIMIT: usize = 1_000;
+pub(crate) const MAX_DIFF_LIMIT: usize = 1_000;
 const DEFAULT_DIFF_LIMIT: usize = 50;
 const DEFAULT_DIFF_BUDGET: usize = 16_384;
-const MAX_DIFF_BUDGET: usize = 1_048_576;
+pub(crate) const MAX_DIFF_BUDGET: usize = 1_048_576;
 
 #[derive(Args)]
 pub(crate) struct DiffArgs {
@@ -104,35 +104,34 @@ impl DiffArgs {
                 .as_str()
                 .unwrap_or("one or both generations were unavailable")
         );
-        output.diff(&fields, self.budget)
+        output.diff(fields, self.budget, self.limit)
     }
 }
 
 fn build_report(from: GenerationFacts, to: GenerationFacts, limit: usize) -> Value {
-    if !from.incomplete_reasons.is_empty() {
-        return json!({
-            "schema": "rhumbly.diff.v1",
-            "status": "incomplete",
-            "from_generation": from.generation.id,
-            "to_generation": to.generation.id,
-            "older_incomplete": true,
-            "older_incomplete_reasons": from.incomplete_reasons,
-            "symbols": {"added": [], "removed": [], "changed": []},
-            "edges": {"added": [], "removed": []},
-            "files": {},
-            "truncated": false,
-        });
-    }
-    let (added_symbols, removed_symbols, changed_symbols, symbol_truncated) =
-        compare_symbols(&from.symbols, &to.symbols, limit);
-    let (added_edges, removed_edges, edge_truncated) = compare_edges(&from.edges, &to.edges, limit);
+    // Edges need a complete older generation; symbols often do not depend on the same bounds.
+    let older_incomplete = !from.incomplete_reasons.is_empty();
+    let symbols_comparable = !older_incomplete || from.symbols_comparable && to.symbols_comparable;
+    let (added_symbols, removed_symbols, changed_symbols, symbol_truncated) = if symbols_comparable
+    {
+        compare_symbols(&from.symbols, &to.symbols, limit)
+    } else {
+        Default::default()
+    };
+    let (added_edges, removed_edges, edge_truncated) = if older_incomplete {
+        Default::default()
+    } else {
+        compare_edges(&from.edges, &to.edges, limit)
+    };
+    let truncated_reasons = truncation_reasons(&to, symbol_truncated, edge_truncated);
     let mut report = json!({
         "schema": "rhumbly.diff.v1",
-        "status": "available",
+        "status": if older_incomplete { "incomplete" } else { "available" },
         "from_generation": from.generation.id,
         "to_generation": to.generation.id,
-        "older_incomplete": false,
-        "older_incomplete_reasons": [],
+        "older_incomplete": older_incomplete,
+        "older_incomplete_reasons": from.incomplete_reasons,
+        "symbols_compared": symbols_comparable,
         "symbols": {
             "added": added_symbols,
             "removed": removed_symbols,
@@ -140,9 +139,26 @@ fn build_report(from: GenerationFacts, to: GenerationFacts, limit: usize) -> Val
         },
         "edges": {"added": added_edges, "removed": removed_edges},
         "truncated": from.truncated || to.truncated || symbol_truncated || edge_truncated,
+        "truncated_reasons": truncated_reasons,
     });
     summarize_files(&mut report);
     report
+}
+
+/// Why a list is cut, apart from the reasons that make the older generation incomplete.
+fn truncation_reasons(to: &GenerationFacts, symbols: bool, edges: bool) -> Vec<String> {
+    let mut reasons: Vec<String> = to
+        .incomplete_reasons
+        .iter()
+        .map(|reason| format!("newer generation: {reason}"))
+        .collect();
+    if symbols {
+        reasons.push("symbol list cut at --limit".to_owned());
+    }
+    if edges {
+        reasons.push("edge list cut at --limit".to_owned());
+    }
+    reasons
 }
 
 pub(crate) fn summarize_files(report: &mut Value) {

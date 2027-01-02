@@ -53,38 +53,36 @@ impl ContextArgs {
 
 fn warn(request: &ContextRequest, report: &ContextReport, byte_budget: bool) {
     let skipped = &report.skipped;
-    if skipped.stale_files > 0 {
-        eprintln!(
+    if report.worktree_notice.is_none() && skipped.stale_files > 0 {
+        diagnostics::say(format!(
             "warning: {} indexed files changed since indexing and were excluded from results; run `rhumbly index`",
             skipped.stale_files
-        );
+        ));
     }
     if skipped.invalid_index_entries > 0 {
-        eprintln!(
+        diagnostics::say(format!(
             "warning: skipped {} invalid index entries; delete {} and run `rhumbly index`",
             skipped.invalid_index_entries,
             crate::output::escaped_path(&report.index_dir)
-        );
+        ));
     }
     if report.partial_reasons.contains(&"generation_changed") {
-        eprintln!(
-            "warning: the published generation changed during compilation; later stages were dropped. Rerun `rhumbly context`"
-        );
+        diagnostics::say("warning: the published generation changed during compilation; later stages were dropped. Rerun `rhumbly context`".to_owned());
     }
     if report.coverage.missing_extractions > 0 {
-        eprintln!(
+        diagnostics::say(format!(
             "warning: missing extractions for {} indexed files; run `rhumbly index`",
             report.coverage.missing_extractions
-        );
+        ));
     }
     if report.partial_reasons.contains(&"query_timeout") {
         diagnostics::warn_timeout();
     }
     if byte_budget && report.items.is_empty() && report.truncation.omitted_units > 0 {
-        eprintln!(
+        diagnostics::say(format!(
             "hint: budget of {} bytes admits no item; raise --budget or expand a handle listed in omissions",
             request.budget_bytes
-        );
+        ));
     }
 }
 

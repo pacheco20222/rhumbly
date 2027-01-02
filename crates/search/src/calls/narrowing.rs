@@ -3,8 +3,10 @@
 mod arity;
 mod hierarchy;
 mod imported;
+mod linking;
 mod members;
 mod method_value;
+mod module_path;
 mod own;
 mod owners;
 mod plain;
@@ -15,6 +17,9 @@ mod written_class;
 
 use super::{CandidateTarget, folds_case, invocable, state::State};
 use crate::symbols::SymbolHit;
+pub(super) use linking::{
+    Site, names_other_type, proven_elsewhere, qualifier_admits, renamed, through_alias,
+};
 pub(super) use method_value::reaches_method;
 pub(super) use owners::Owners;
 use policy::Targets;
@@ -85,7 +90,17 @@ pub(super) fn needs_definitions(reference: &StoredReference, language: Language)
     uses_receiver_evidence(reference, language)
         || (reference.receiver == ReceiverKind::None && reference.plain_scope.is_some())
         || reference.import_ordinal.is_some()
+        || module_qualifier(reference, language).is_some()
         || language != Language::Rust && reference.argument_count.is_some()
+}
+
+/// The path written before a Rust call, as in `names::source_text()`.
+fn module_qualifier(reference: &StoredReference, language: Language) -> Option<&str> {
+    (language == Language::Rust
+        && reference.kind == ReferenceKind::Call
+        && reference.receiver == ReceiverKind::Path)
+        .then_some(reference.qualifier.as_deref())
+        .flatten()
 }
 
 pub(super) fn uses_receiver_evidence(reference: &StoredReference, language: Language) -> bool {
@@ -192,13 +207,17 @@ fn receiver_targets<'a>(
             return Ok(targets);
         }
     }
+    let definitions = scan.map_or(&[][..], |scan| scan.definitions.as_slice());
+    if let Some(qualifier) = module_qualifier(reference, language) {
+        let place = (call_path, reference.range.start());
+        return module_path::policy(state, owners, place, qualifier, &reference.name);
+    }
     if reference.receiver == ReceiverKind::None && language != Language::CSharp {
         return plain::policy(state, owners, reference, call_path, language, scan);
     }
     if !uses_receiver_evidence(reference, language) {
         return Ok(Targets::Name);
     }
-    let definitions = scan.map_or(&[][..], |scan| scan.definitions.as_slice());
     match (language, reference.receiver) {
         (Language::Rust, _) => rust::policy(state, owners, reference, enclosing, definitions),
         (_, ReceiverKind::Path) => written_class::policy(

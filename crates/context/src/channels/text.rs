@@ -1,11 +1,11 @@
 use crate::{
     Anchor, Channel, ContextError, Run, Seed, Term, TermKind,
-    channels::{language_allows, term_evidence},
+    channels::{NATURAL_LANGUAGE_WEIGHT, language_allows, lowercase_word, term_evidence},
     terms::sub_words,
 };
 use rhumbly_search::{
     BudgetFormat, HitKind, LEXICAL_EXTRACTOR, MAX_BUDGET_BYTES, PATH_EXTRACTOR, SearchMode,
-    SearchReport, SearchRequest, TruncationReason, search,
+    SearchReport, SearchRequest, TruncationReason, search_in_context,
 };
 use std::collections::BTreeSet;
 
@@ -16,8 +16,6 @@ const LEXICAL_LIMIT: usize = 50;
 /// Rank every lexical hit takes. Scan order says nothing about relevance, so no hit of a
 /// lexical list outranks another.
 const LEXICAL_FLAT_RANK: usize = 10;
-/// List weight of a natural-language-looking lexical term.
-const NATURAL_LANGUAGE_WEIGHT: f64 = 0.5;
 /// Most content searches per compilation, sub-word searches included. Each scans every file.
 const LEXICAL_SEARCH_CAP: usize = 12;
 
@@ -136,10 +134,6 @@ fn natural_language_weight(query: &Query<'_>) -> f64 {
     }
 }
 
-fn lowercase_word(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_lowercase())
-}
-
 fn search_term(
     run: &mut Run<'_>,
     searches: &mut usize,
@@ -218,7 +212,7 @@ fn run_search(
         strict: run.request.strict,
         timeout,
     };
-    let report = search(run.start, &request)?;
+    let report = search_in_context(run.start, &request, run.generation, run.request.language)?;
     if !run.accept(report.generation)? {
         return Ok(None);
     }

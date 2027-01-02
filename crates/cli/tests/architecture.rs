@@ -106,7 +106,7 @@ fn architecture_handles_empty_and_single_module_workspaces() {
         (&[][..], json!([]), json!([])),
         (
             &[("lib.rs", "fn alpha() { beta(); } fn beta() {}")][..],
-            json!([{"path": ".", "files": 1}]),
+            json!([{"path": ".", "files": 1, "code_files": 1}]),
             json!(["."]),
         ),
     ] {
@@ -156,9 +156,9 @@ fn architecture_strict_refuses_changed_indexed_source() {
         .assert()
         .code(1)
         .stdout(predicate::str::is_empty())
-        .stderr(predicate::str::contains(
-            "requires a current published index",
-        ));
+        .stderr(
+            predicate::str::contains("stale").and(predicate::str::contains("run `rhumbly index`")),
+        );
 }
 
 #[test]

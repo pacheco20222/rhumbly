@@ -75,6 +75,16 @@ impl<'repo> WorktreeComparer<'repo> {
         }
     }
 
+    /// Whether Git would store `bytes` as the blob `stored`, without any conversion.
+    pub fn stores_as(&self, stored: BlobId, bytes: &[u8]) -> Result<bool, GitReadError> {
+        Ok(self.hash(bytes)? == stored)
+    }
+
+    /// `core.symlinks=false`: Git checks a symlink out as a file that holds its target.
+    pub fn links_are_plain_files(&self) -> bool {
+        self.repository.config_snapshot().boolean("core.symlinks") == Some(false)
+    }
+
     pub fn compare(
         &mut self,
         path: &RelativePath,

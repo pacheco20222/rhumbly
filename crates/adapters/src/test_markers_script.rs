@@ -1,4 +1,6 @@
 use crate::names;
+use rhumbly_core::ByteRange;
+use std::time::{Duration, Instant};
 use tree_sitter::Node;
 
 pub(super) fn python(source: &[u8], node: Node<'_>) -> bool {
@@ -88,4 +90,56 @@ fn test_call(source: &[u8], node: Node<'_>) -> bool {
                     Some("test" | "it" | "describe")
                 )
         })
+}
+
+pub(super) fn cases(
+    source: &[u8],
+    root: Node<'_>,
+    timeout: Duration,
+) -> (Vec<(ByteRange, String)>, bool) {
+    let started = Instant::now();
+    let mut cursor = root.walk();
+    let mut cases = Vec::new();
+    for _ in 0..100_000 {
+        if started.elapsed() >= timeout {
+            break;
+        }
+        let node = cursor.node();
+        if let Some(case) = test_case(source, node) {
+            if cases.len() == 4096 {
+                break;
+            }
+            cases.push(case);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return (cases, true);
+            }
+        }
+    }
+    (cases, false)
+}
+
+fn test_case(source: &[u8], node: Node<'_>) -> Option<(ByteRange, String)> {
+    if !test_call(source, node) || node.has_error() {
+        return None;
+    }
+    let callee = names::source_text(source, node.child_by_field_name("function")?)?;
+    if callee == "describe" {
+        return None;
+    }
+    let arguments = node.child_by_field_name("arguments")?;
+    let argument = arguments
+        .named_children(&mut arguments.walk())
+        .find(|child| !child.is_extra());
+    let label = argument
+        .filter(|node| matches!(node.kind(), "string" | "template_string"))
+        .and_then(|node| names::source_text(source, node))
+        .and_then(|label| label.get(1..label.len().saturating_sub(1)))
+        .filter(|label| !label.is_empty() && label.chars().count() <= names::MAX_NAME_CHARS)
+        .unwrap_or(callee);
+    Some((names::range(node)?, label.to_owned()))
 }

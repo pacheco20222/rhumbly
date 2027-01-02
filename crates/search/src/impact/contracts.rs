@@ -77,19 +77,27 @@ fn modified(
     let surface = before.surface || after.surface;
     let old_body = before.body.clone().and_then(|range| old.get(range));
     let new_body = after.body.clone().and_then(|range| new.get(range));
-    let new_body = new_body.map(|body| {
+    let normalize = |body| {
         if crlf_checkout {
             lf_line_endings(body)
         } else {
             Cow::Borrowed(body)
         }
-    });
+    };
+    let initializers_changed = before.initializers.len() != after.initializers.len()
+        || before
+            .initializers
+            .iter()
+            .zip(&after.initializers)
+            .any(|(old_range, new_range)| {
+                old.get(old_range.clone()) != new.get(new_range.clone()).map(normalize).as_deref()
+            });
     if surface && before.visibility != after.visibility {
         Some(ContractChange::VisibilityChanged)
     } else if before.signature != after.signature || before.required_member != after.required_member
     {
         surface.then_some(ContractChange::SignatureChanged)
-    } else if old_body != new_body.as_deref() {
+    } else if initializers_changed || old_body != new_body.map(normalize).as_deref() {
         Some(ContractChange::BodyOnly)
     } else {
         None

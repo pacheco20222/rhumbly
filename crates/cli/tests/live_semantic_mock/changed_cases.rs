@@ -11,6 +11,8 @@ pub(super) fn run() {
     clean_repository_starts_no_server();
     conflicting_and_non_git_requests_are_errors();
     unchecked_files_are_named();
+    changed_accepts_base_revision_and_validates_like_impact();
+    folder_path_sweeps_below_folder_and_reports_left_out();
 }
 
 fn git(repo: &Path, args: &[&str]) {
@@ -152,5 +154,167 @@ fn unchecked_files_are_named() {
         let compact = stdout(repo, "compact", &flags, "normal");
         let line = format!("\nnot checked (22): {}, ...\n", names[64..84].join(", "));
         assert!(compact.contains(&line), "{compact}");
+    }
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> String {
+    let out = process::Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .expect("git stdout");
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8(out.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
+}
+
+fn changed_accepts_base_revision_and_validates_like_impact() {
+    let directory = repository(&["same.rs", "committed.rs", "reverted.rs"]);
+    let repo = directory.path();
+    let original_reverted = fs::read_to_string(repo.join("reverted.rs")).expect("read reverted");
+    commit(repo);
+    let base_sha = git_stdout(repo, &["rev-parse", "HEAD"]);
+
+    write(repo, "committed.rs", "fn committed_v2() {}\n");
+    write(repo, "reverted.rs", "fn temp_change() {}\n");
+    write(repo, "added_in_head.rs", SOURCE);
+    commit(repo);
+    git(repo, &["tag", "-am", "release", "v1"]);
+
+    // Revert `reverted.rs` in the working tree back to `base_sha` content.
+    write(repo, "reverted.rs", &original_reverted);
+    write(repo, "untracked.rs", SOURCE);
+
+    for rev in ["HEAD~1", "v1~1", "v1^{}^"] {
+        let value = report(repo, &["--changed", "--base", rev]);
+        assert_eq!(
+            paths(&value),
+            ["added_in_head.rs", "committed.rs", "untracked.rs"],
+            "rev {rev}: {value}"
+        );
+        assert_eq!(value["base_revision"], base_sha);
+    }
+
+    let blob = git_stdout(repo, &["rev-parse", "HEAD:same.rs"]);
+    for bad in [
+        "missing-ref",
+        blob.as_str(),
+        "HEAD:same.rs",
+        ":/initial",
+        "HEAD^{/initial}",
+        "HEAD~1..HEAD",
+    ] {
+        let out = sweep(repo, "compact", &["--changed", "--base", bad], "marker");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{bad}: {stderr}"
+        );
+        assert!(
+            stderr.contains("could not resolve base as a Git commit"),
+            "{bad}: {stderr}"
+        );
+        assert!(
+            !repo.join("started").exists(),
+            "{bad} must not start server"
+        );
+    }
+
+    let no_changed = sweep(
+        repo,
+        "compact",
+        &["--workspace", "--base", "HEAD"],
+        "marker",
+    );
+    assert_eq!(no_changed.status.code(), Some(2));
+    for flags in [
+        &["--base", "HEAD"][..],
+        &["--path", "same.rs", "--base", "HEAD"],
+    ] {
+        assert_eq!(
+            sweep(repo, "compact", flags, "marker").status.code(),
+            Some(2)
+        );
+    }
+}
+
+fn folder_path_sweeps_below_folder_and_reports_left_out() {
+    let directory = repository(&["root.rs"]);
+    let repo = directory.path();
+    fs::create_dir_all(repo.join("sub/nested")).expect("mkdir sub/nested");
+    fs::create_dir_all(repo.join("sub_other")).expect("mkdir sub_other");
+    fs::create_dir_all(repo.join("docs_only")).expect("mkdir docs_only");
+    write(repo, "sub/a.rs", SOURCE);
+    write(repo, "sub/nested/b.rs", SOURCE);
+    write(repo, "sub/data.json", "{}\n");
+    write(repo, "sub/helper.py", "x = 1\n");
+    write(repo, "sub/ignored.rs", SOURCE);
+    write(repo, "sub/.env", "SECRET=1\n");
+    write(repo, "sub_other/extra.rs", SOURCE);
+    write(repo, "docs_only/readme.md", "# docs\n");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../root.rs", repo.join("sub/link.rs")).expect("file symlink");
+        std::os::unix::fs::symlink("sub", repo.join("link_dir")).expect("dir symlink");
+    }
+
+    let value = report(repo, &["--path", "sub"]);
+    assert_eq!(value["scope"], "path");
+    assert_eq!(value["path"], "sub");
+    assert_eq!(paths(&value), ["sub/a.rs", "sub/nested/b.rs"], "{value}");
+    // Ignored, secret and symlinked files are not listed at all.
+    assert_eq!(value["left_out"]["unsupported_language"], 1, "{value}");
+    assert_eq!(value["left_out"]["other_language"], 1, "{value}");
+
+    let compact = stdout(repo, "compact", &["--path", "sub"], "normal");
+    assert!(compact.contains("rust: 2/2 checked"), "{compact}");
+    assert!(
+        compact.contains("left out: 1 of an unsupported language, 1 of another language"),
+        "{compact}"
+    );
+
+    // Empty / unsupported-only folder checks 0 files, starts no server, and says what was left out.
+    let docs_compact = stdout(repo, "compact", &["--path", "docs_only"], "marker");
+    assert!(docs_compact.contains("docs_only"), "{docs_compact}");
+    assert!(
+        docs_compact.contains("left out: 1 of an unsupported language"),
+        "{docs_compact}"
+    );
+    assert!(
+        !repo.join("started").exists(),
+        "docs_only must not start server"
+    );
+
+    // 64-file cap applies to folder sweeps and names unchecked files.
+    fs::create_dir_all(repo.join("big")).expect("mkdir big");
+    for index in 0..66 {
+        write(repo, &format!("big/f{index:02}.rs"), SOURCE);
+    }
+    let big = report(repo, &["--path", "big", "--budget", "1048576"]);
+    assert_eq!(big["coverage"]["rust"]["eligible"], 66);
+    assert_eq!(big["coverage"]["rust"]["checked"], 64);
+    assert_eq!(big["truncated"], true);
+    let big_compact = stdout(
+        repo,
+        "compact",
+        &["--path", "big", "--budget", "1048576"],
+        "normal",
+    );
+    assert!(
+        big_compact.contains("not checked (2): big/f64.rs, big/f65.rs"),
+        "{big_compact}"
+    );
+
+    #[cfg(unix)]
+    {
+        let escaped = sweep(repo, "compact", &["--path", "link_dir"], "marker");
+        assert!(!escaped.status.success());
+        let stderr = String::from_utf8_lossy(&escaped.stderr);
+        assert!(
+            stderr.contains("LSP URI escapes workspace scope"),
+            "{stderr}"
+        );
     }
 }

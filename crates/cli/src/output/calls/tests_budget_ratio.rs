@@ -40,6 +40,7 @@ fn fifty_call_report_charge_is_at_most_twice_printed_bytes() {
                     count: 1,
                     at_least: false,
                 },
+                other_targets: Vec::new(),
                 depth: 1,
             };
             charged += budget.cost(&link, Some(&caller));
@@ -91,6 +92,7 @@ fn sixty_name_only_calls_across_four_definitions_charge_at_most_twice_printed() 
                     count: 4,
                     at_least: false,
                 },
+                other_targets: Vec::new(),
                 depth: 1,
             };
             charged += budget.cost(&link, Some(&caller));

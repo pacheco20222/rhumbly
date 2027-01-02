@@ -125,6 +125,8 @@ pub struct WalkOutcome {
     pub files: Vec<WalkedFile>,
     /// Entries skipped by Rhumbly.
     pub skipped: SkipCounts,
+    /// The symlinks counted in `skipped` whose paths Rhumbly can represent.
+    pub links: Vec<RelativePath>,
 }
 
 /// Walks the workspace sequentially using Git and Rhumbly ignore rules.
@@ -192,6 +194,11 @@ fn walk_with_filter(
         if entry.depth() == limits.max_depth && entry.file_type().is_some_and(|kind| kind.is_dir())
         {
             outcome.skipped.too_deep += 1;
+        }
+        if entry.file_type().is_some_and(|kind| kind.is_symlink())
+            && let Some(path) = relative_path(entry.path(), &workspace.root)
+        {
+            outcome.links.push(path);
         }
         let Some(file) = walked_file(&entry, &workspace.root, &mut outcome.skipped, limits) else {
             continue;

@@ -2,6 +2,10 @@
 
 use super::super::nodes::{LookupIndex, SymbolEntry};
 use super::config::GraphConfigCache;
+use rhumbly_adapters::{
+    cargo_paths::CrateMap,
+    rust_modules::{FileFacts, UseRow},
+};
 use rhumbly_core::{Language, PlainScope, ReferenceKind, RelativePath, SymbolKind};
 use rhumbly_store::{
     CallSnapshot, GoModules, ImportLookup, ImportMemo, ImportNames, PackageManifest, StoreError,
@@ -18,6 +22,8 @@ pub(super) struct ImportResolver<'a, 'db> {
     cache: BTreeMap<RelativePath, Option<Rc<ImportNames>>>,
     configs: GraphConfigCache,
     memo: ImportMemo,
+    rust_files: BTreeMap<String, Rc<FileFacts>>,
+    by_path: Option<BTreeMap<RelativePath, Vec<usize>>>,
 }
 
 impl<'a, 'db> ImportResolver<'a, 'db> {
@@ -28,7 +34,73 @@ impl<'a, 'db> ImportResolver<'a, 'db> {
             cache: BTreeMap::new(),
             configs: GraphConfigCache::default(),
             memo: ImportMemo::default(),
+            rust_files: BTreeMap::new(),
+            by_path: None,
         }
+    }
+
+    pub(super) fn names(
+        &mut self,
+        path: &RelativePath,
+    ) -> Result<Option<Rc<ImportNames>>, StoreError> {
+        self.import_names(path)
+    }
+
+    pub(super) fn has_file(&self, path: &str) -> Result<bool, StoreError> {
+        self.snapshot.has_file(path)
+    }
+
+    /// What module path resolution needs from one Rust file.
+    pub(super) fn facts(
+        &mut self,
+        path: &str,
+        symbols: &[SymbolEntry],
+    ) -> Result<Rc<FileFacts>, StoreError> {
+        if let Some(facts) = self.rust_files.get(path) {
+            return Ok(Rc::clone(facts));
+        }
+        let by_path = self.by_path.get_or_insert_with(|| {
+            let mut by_path: BTreeMap<RelativePath, Vec<usize>> = BTreeMap::new();
+            for (index, symbol) in symbols.iter().enumerate() {
+                if symbol.language == Language::Rust {
+                    by_path.entry(symbol.path.clone()).or_default().push(index);
+                }
+            }
+            by_path
+        });
+        let Ok(relative) = RelativePath::new(path) else {
+            return Ok(Rc::default());
+        };
+        let indexes = by_path.get(&relative).cloned().unwrap_or_default();
+        let imports = self.import_names(&relative)?;
+        let uses = imports.iter().flat_map(|imports| &imports.rows);
+        let uses = uses.filter_map(|row| {
+            Some(UseRow {
+                local: row.local.clone(),
+                imported: row.imported.clone(),
+                module: row.module.clone()?,
+                start: row.range.start(),
+            })
+        });
+        let definitions = indexes.iter().filter_map(|&index| {
+            let symbol = &symbols[index];
+            let range = symbol.range?;
+            Some((
+                symbol.kind,
+                symbol.name.as_str(),
+                symbol.container.as_deref(),
+                range.start(),
+                range.end(),
+            ))
+        });
+        let facts = Rc::new(FileFacts::new(definitions, uses.collect()));
+        self.rust_files.insert(path.to_owned(), Rc::clone(&facts));
+        Ok(facts)
+    }
+
+    pub(super) fn crate_map(&mut self) -> Rc<CrateMap> {
+        self.configs
+            .crate_map(self.workspace_root, &self.snapshot.files)
     }
 
     pub(super) fn targets<'s>(

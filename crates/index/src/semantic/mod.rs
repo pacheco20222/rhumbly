@@ -9,6 +9,7 @@ mod report;
 mod runner;
 use rhumbly_workspace::rustup;
 mod source;
+mod tool_copy;
 mod tools;
 
 use crate::{IndexError, IndexReport, WalkLimits, create_index_dir, index};

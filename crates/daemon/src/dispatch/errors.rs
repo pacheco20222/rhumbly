@@ -87,6 +87,7 @@ pub(super) fn map_index(err: &IndexError) -> ErrorCode {
 pub(super) fn map_search(err: &SearchError) -> ErrorCode {
     match err {
         SearchError::Stale(_)
+        | SearchError::FreshnessUnverified
         | SearchError::MissingExtractions(_)
         | SearchError::OutlinePathUnverified
         | SearchError::NoPublishedIndex

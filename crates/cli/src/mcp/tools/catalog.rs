@@ -31,6 +31,7 @@ pub(super) const TOOLS: [Tool; 29] = [
             arg::PATH,
             arg::REV,
             LIMIT,
+            BUDGET,
             STRICT,
             TIMEOUT,
         ],

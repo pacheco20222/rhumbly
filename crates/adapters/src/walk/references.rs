@@ -131,8 +131,9 @@ impl Walker<'_> {
         }
         if !matches!(
             self.language,
-            Language::TypeScript | Language::JavaScript | Language::Python
-        ) {
+            Language::TypeScript | Language::JavaScript | Language::Python | Language::Rust
+        ) || self.language == Language::Rust && reference.receiver != ReceiverKind::None
+        {
             return;
         }
         if !is_regular_call(self.language, call) || is_decorator_call(call) {
@@ -231,11 +232,13 @@ impl Walker<'_> {
 fn is_regular_call(language: Language, call: Node<'_>) -> bool {
     match language {
         Language::TypeScript | Language::JavaScript => {
-            call.kind() == "call_expression"
-                && call
-                    .child_by_field_name("arguments")
-                    .is_some_and(|args| args.kind() == "arguments")
+            calls::is_jsx_element(call)
+                || call.kind() == "call_expression"
+                    && call
+                        .child_by_field_name("arguments")
+                        .is_some_and(|args| args.kind() == "arguments")
         }
+        Language::Rust => call.kind() == "call_expression",
         Language::Python => call.kind() == "call",
         _ => false,
     }

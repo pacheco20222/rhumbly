@@ -86,6 +86,7 @@ fn impl_report(results: Vec<Implementation>) -> ImplementationReport {
         generation: 1,
         revision: None,
         freshness: Freshness::Fresh,
+        worktree_notice: None,
         resolution: Resolution::Resolved,
         targets: Vec::new(),
         results,

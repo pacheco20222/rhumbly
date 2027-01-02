@@ -1,5 +1,6 @@
 use super::config::ConfigCache;
 use crate::calls::state::State;
+use rhumbly_adapters::{cargo_paths::CrateMap, rust_modules::FileFacts};
 use rhumbly_core::RelativePath;
 use rhumbly_store::{
     GoModules, ImportMemo, ImportNames, PackageManifest, StoreError, StoredImportName, TsConfig,
@@ -9,7 +10,7 @@ use std::{collections::BTreeMap, mem::size_of, rc::Rc};
 const FILE_CACHE_CAP: usize = 4096;
 const IMPORT_CACHE_CAP: usize = 1024;
 
-pub(super) enum LookupError {
+pub(in crate::calls::narrowing) enum LookupError {
     Aborted,
     Store(StoreError),
 }
@@ -21,10 +22,12 @@ pub(in crate::calls) struct ImportCache {
     import_names: BTreeMap<RelativePath, Option<Rc<ImportNames>>>,
     configs: ConfigCache,
     pub(super) memo: ImportMemo,
+    /// What module path resolution has read of each Rust file.
+    pub(in crate::calls::narrowing) rust_files: BTreeMap<String, Rc<FileFacts>>,
 }
 
 impl ImportCache {
-    pub(super) fn file_exists(
+    pub(in crate::calls::narrowing) fn file_exists(
         &mut self,
         state: &mut State<'_, '_>,
         path: &str,
@@ -48,7 +51,7 @@ impl ImportCache {
         Ok(found)
     }
 
-    pub(super) fn import_names(
+    pub(in crate::calls::narrowing) fn import_names(
         &mut self,
         state: &mut State<'_, '_>,
         path: &RelativePath,
@@ -88,6 +91,13 @@ impl ImportCache {
         name: &str,
     ) -> Result<Option<Rc<PackageManifest>>, LookupError> {
         self.configs.package_for(state, name)
+    }
+
+    pub(in crate::calls::narrowing) fn crate_map(
+        &mut self,
+        state: &mut State<'_, '_>,
+    ) -> Result<Rc<CrateMap>, LookupError> {
+        self.configs.crate_map(state)
     }
 
     pub(super) fn go_modules(

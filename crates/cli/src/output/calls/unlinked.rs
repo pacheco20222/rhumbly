@@ -1,5 +1,7 @@
 use crate::output::escaped;
-use rhumbly_search::calls::{UnlinkedCall, UnlinkedCalls};
+use rhumbly_search::calls::{
+    CallReport, CallResults, DefinitionCount, UnlinkedCall, UnlinkedCalls,
+};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -62,6 +64,35 @@ pub(super) fn notice(calls: &UnlinkedCalls) -> Option<String> {
     };
     Some(format!(
         "{lower_bound}{count} {subject} by method name only and {linked} not linked, because the class {reach} is unknown{examples}; `rhumbly refs` with the method name lists every call"
+    ))
+}
+
+/// Calls of the queried name that no link reports. The text names the command that lists them.
+pub(super) fn not_linked(report: &CallReport) -> Option<String> {
+    let DefinitionCount { count, at_least } = report.calls_not_linked;
+    let name = escaped(&report.roots.first()?.name);
+    if count == 0 || !matches!(report.results, CallResults::Callers(_)) {
+        return None;
+    }
+    let lower_bound = if at_least { "at least " } else { "" };
+    let calls = if count == 1 {
+        "call of this name was"
+    } else {
+        "calls of this name were"
+    };
+    Some(format!(
+        "{lower_bound}{count} {calls} not linked; `rhumbly refs {name}` lists every call"
+    ))
+}
+
+/// A type has no callers of its own. Say so instead of a bare zero.
+pub(super) fn uncalled_type(query: &str, report: &CallReport) -> Option<String> {
+    let kind = report.uncalled_type?;
+    let query = escaped(query);
+    let name = query.rsplit(['.', ':', '\\']).next().unwrap_or(&query);
+    Some(format!(
+        "`{query}` is a {kind} and no call is linked to it; a type is not called: `rhumbly refs {name}` lists its uses and `rhumbly callers {query}.METHOD` the callers of one of its methods",
+        kind = kind.as_str()
     ))
 }
 

@@ -1,8 +1,12 @@
 //! Model Context Protocol transport over stdio.
 //!
 //! Every tool call is parsed with the CLI's own clap definition and run by the CLI's command
-//! handlers, so results are identical to `rhumbly <command> --format jsonl`.
-use crate::{Cli, output::Output};
+//! handlers, so results are identical to `rhumbly <command> --format jsonl`, or, with
+//! `rhumbly mcp --format compact`, to `--format compact` preceded by the CLI's warnings.
+use crate::{
+    Cli, diagnostics,
+    output::{Output, OutputFormat},
+};
 use clap::Parser;
 use protocol::{Frame, Request, RpcError};
 use rhumbly_daemon::{LspPool, LspRequestConfig};
@@ -38,6 +42,15 @@ pub(super) struct Options {
     /// Permit live tools to ground regular files outside the workspace read-only.
     #[arg(long)]
     allow_external_targets: bool,
+    /// Set by `--format compact`: tool results carry the CLI compact text instead of JSON.
+    #[arg(skip)]
+    compact: bool,
+}
+
+impl Options {
+    pub(super) fn with_compact(self, compact: bool) -> Self {
+        Self { compact, ..self }
+    }
 }
 
 pub(crate) struct Session {
@@ -222,14 +235,26 @@ fn guarded(run: impl FnOnce() -> Result<String, String>) -> Result<String, Strin
         .unwrap_or_else(|_| Err("error: internal error".to_owned()))
 }
 
-/// Runs one parsed CLI invocation and returns its JSON output, or the failure message.
+/// Runs one parsed CLI invocation and returns its output, or the failure message.
 fn run_command(argv: Vec<std::ffi::OsString>, session: &Session) -> Result<String, String> {
     let cli = Cli::try_parse_from(argv).map_err(|error| error.render().to_string())?;
-    let mut output = Output::new_compact_json(CappedBuffer::new(MAX_OUTPUT_BYTES));
-    let outcome = crate::execute(cli, &mut output, Some(session));
+    let buffer = CappedBuffer::new(MAX_OUTPUT_BYTES);
+    let compact = session.options.compact;
+    let mut output = if compact {
+        Output::new(buffer, OutputFormat::Compact)
+    } else {
+        Output::new_compact_json(buffer)
+    };
+    let (outcome, warnings) =
+        diagnostics::capture(|| crate::execute(cli, &mut output, Some(session)));
     let report = || {
-        String::from_utf8(output.into_writer().bytes)
-            .map_err(|_| "error: command output was not valid UTF-8".to_owned())
+        let text = String::from_utf8(output.into_writer().bytes)
+            .map_err(|_| "error: command output was not valid UTF-8".to_owned())?;
+        // JSON results stay a single document; their own fields carry these facts.
+        Ok::<_, String>(match warnings.is_empty() || !compact {
+            true => text,
+            false => format!("{}\n{text}", warnings.join("\n")),
+        })
     };
     match outcome {
         Ok(()) => report(),
