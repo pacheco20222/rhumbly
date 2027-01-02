@@ -93,6 +93,7 @@ pub(super) fn report(roots: Vec<SymbolHit>, results: CallResults) -> CallReport 
         generation: i64::MAX,
         revision: None,
         freshness: Freshness::Fresh,
+        worktree_notice: None,
         roots,
         results,
         text_matches: Vec::new(),
@@ -100,6 +101,8 @@ pub(super) fn report(roots: Vec<SymbolHit>, results: CallResults) -> CallReport 
         unknown_names: Vec::new(),
         endpoints: Vec::new(),
         unlinked_calls: Default::default(),
+        calls_not_linked: Default::default(),
+        uncalled_type: None,
         coverage: BTreeMap::new(),
         missing_extractions: 0,
         partial_extractions: 0,
@@ -246,6 +249,7 @@ fn link_cost_bounds_every_format_of_a_caller_group() {
                 count: usize::MAX,
                 at_least: true,
             },
+            other_targets: Vec::new(),
             depth: usize::MAX,
         };
         let group = CallerGroup {

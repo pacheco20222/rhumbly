@@ -8,6 +8,7 @@ mod file_listing;
 mod ide_ops;
 mod initialize;
 mod intelephense;
+mod msbuild;
 mod phpactor;
 mod project_evidence;
 mod project_loads;
@@ -121,9 +122,17 @@ impl LiveLspClient {
             .initialization_options
             .or(workspace_config.init_options);
         tsserver::apply_fallback(&mut config, &canonical_root, Path::new(cmd.get_program()));
-        let server_cache = intelephense
-            .then(|| intelephense::use_private_cache(&mut config.initialization_options))
-            .transpose()?;
+        let msbuild = !intelephense
+            && (config.language_id == "csharp" || launches(&cmd, trust, msbuild::is_server));
+        let server_cache = if intelephense {
+            Some(intelephense::use_private_cache(
+                &mut config.initialization_options,
+            )?)
+        } else if msbuild {
+            Some(msbuild::use_private_obj(&mut cmd)?)
+        } else {
+            None
+        };
         let workspace_settings_hash = initialize::settings_hash(&workspace_config.settings)?;
         let rust_analyzer = launches(&cmd, trust, |name| name == "rust-analyzer");
         let typescript = launches(&cmd, trust, |name| name == "typescript-language-server");

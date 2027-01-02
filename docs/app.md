@@ -4,7 +4,12 @@ Run `rhumbly app --describe` to list the adapters and their supported constructs
 Use `--adapter rhumbly.framework.laravel/1` for Laravel model, component and view
 facts. Use `--category` to select a fact type or pass a literal substring to
 match a name or target. Results are grounded in the indexed revision, file
-hash and byte range. Use `--strict` to refuse stale data in the selected scope.
+hash and byte range. The freshness check includes eligible application files added, modified or deleted in scope. Use `--strict` to refuse drift or incomplete freshness verification.
+
+`--budget` is a hard limit on the printed bytes in every format (default
+65536). Facts that do not fit are left out, the first line says `showing N of M
+facts`, and `truncated` is true. A budget too small for the report itself is an
+error. JSON repeats the adapter list, so it needs a few thousand bytes.
 
 `--path` accepts a repository-relative file, directory or glob. A notice
 appears if the filter matches no indexed file. When a scan is partial or stale,

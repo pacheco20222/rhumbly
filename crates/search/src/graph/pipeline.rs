@@ -2,7 +2,7 @@ mod convert;
 mod match_exec;
 mod with_exec;
 
-use super::{FILE_CAP, ROW_CAP, node_only, scope};
+use super::{FILE_CAP, ROW_CAP, node_only, scope, structural_only};
 use crate::{
     SearchError,
     calls::{pack::Pack, source::Grounder},
@@ -95,6 +95,24 @@ pub(crate) fn run(
     provider: Option<&dyn crate::query::QueryProjection>,
 ) -> Result<Result<QueryReport, QueryError>, StoreError> {
     let languages = scope(request);
+    let structural = structural_only(request);
+    let in_scope = |path: &rhumbly_core::RelativePath| {
+        if structural || languages.len() == 1 {
+            rhumbly_core::language_for_path(path).is_some_and(|lang| languages.contains(&lang))
+        } else {
+            true
+        }
+    };
+    let drift = crate::WorktreeCheck::compare(
+        workspace,
+        &snapshot.generation,
+        &snapshot.files,
+        deadline.remaining(),
+        in_scope,
+    );
+    if let Err(error) = drift.enforce(request.strict) {
+        return Ok(Err(error.into()));
+    }
     let missing: usize = languages
         .iter()
         .map(|&lang| missing_in_scope(&snapshot.coverage, Some(lang)))
@@ -113,6 +131,7 @@ pub(crate) fn run(
         snapshot.generation.revision.as_ref(),
     );
     let mut verified_paths = BTreeSet::new();
+    let mut stale_files = 0;
     for file in snapshot.files.iter().take(FILE_CAP) {
         if deadline.expired() {
             break;
@@ -122,16 +141,20 @@ pub(crate) fn run(
             .is_none_or(|hash| ground.files.load(&file.path, hash))
         {
             verified_paths.insert(&file.path);
+        } else if in_scope(&file.path) {
+            stale_files += 1;
         }
     }
-    let stale_files = ground.files.skipped.stale_files;
     if request.strict && stale_files > 0 {
         return Ok(Err(SearchError::Stale(stale_files).into()));
     }
 
     // A projection includes hash-verified workspace enrichment. Bypass the cache
     // if this query could not verify the source for all published files.
-    let cacheable = stale_files == 0
+    let cacheable = !structural
+        && languages.len() != 1
+        && drift.freshness(Freshness::Fresh) == Freshness::Fresh
+        && ground.files.skipped.stale_files == 0
         && snapshot.files.len() <= FILE_CAP
         && workspace.revision == snapshot.generation.revision;
     if deadline.expired() {
@@ -226,7 +249,12 @@ pub(crate) fn run(
         workspace.revision != snapshot.generation.revision,
         reasons,
         timed_out,
-    ))
+    )
+    .map(|mut report| {
+        report.freshness = drift.freshness(report.freshness);
+        report.notices.extend(drift.notice());
+        report
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -298,11 +326,9 @@ fn finish_pipeline(
         }
     }
 
-    let freshness = if head_changed {
+    let freshness = if head_changed || stale_files > 0 {
         Freshness::Stale
-    } else if missing + partial + stale_files > 0
-        || coverage.values().any(|coverage| coverage.failed > 0)
-    {
+    } else if missing + partial > 0 || coverage.values().any(|coverage| coverage.failed > 0) {
         Freshness::Partial
     } else {
         Freshness::Fresh
@@ -324,6 +350,7 @@ fn finish_pipeline(
         generation: graph.generation().map(|g| g.id),
         revision: revision.cloned(),
         freshness,
+        notices: Vec::new(),
         results,
         truncation: QueryTruncation {
             reason,

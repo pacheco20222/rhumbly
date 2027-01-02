@@ -56,7 +56,7 @@ fn expand(
         }
         let destination = key(&target.0);
         let mut found = false;
-        traversal.incoming(state, &target, |traversal, state, matched| {
+        traversal.incoming(state, &target, false, |traversal, state, matched| {
             let (site, source, caller, candidate) = match matched {
                 IncomingMatch::Verified(item) => {
                     let Some((source, caller)) = item.caller else {

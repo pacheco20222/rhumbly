@@ -31,6 +31,11 @@ extensions, inherited method bodies and methods in separate partial-class
 declarations are outside this lookup. Short-name hints can match more than
 one namespace.
 
+Go types satisfy an interface without naming it, and Rhumbly does not match
+method sets. A Go interface or method target is therefore `incomplete`, with
+the notice `Go implicit interface implementations are not resolved`, never a
+resolved zero.
+
 Every implementation link is `candidate`. Each result has canonical
 half-open byte ranges and provenance with revision, file hash and extractor.
 Rhumbly checks the source bytes of the target, visited declarations and returned

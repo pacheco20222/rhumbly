@@ -5,6 +5,7 @@
 
 mod go;
 mod python;
+mod rust;
 mod script;
 mod script_dynamic;
 mod script_export;
@@ -43,7 +44,8 @@ pub(crate) struct ExtractedImportNames {
     pub(crate) bindings: HashMap<Range, ImportBinding>,
 }
 
-/// Extracts import/export name rows for supported languages (TypeScript, JavaScript, Python, Go).
+/// Extracts import/export name rows for supported languages (TypeScript, JavaScript, Python, Go,
+/// and the `use a::b as c` renames of Rust).
 pub(crate) fn extract(
     language: Language,
     root: Node<'_>,
@@ -57,6 +59,7 @@ pub(crate) fn extract(
         }
         Language::Python => python::extract(root, source, started, timeout),
         Language::Go => go::extract(root, source, started, timeout),
+        Language::Rust => rust::extract(root, source, started, timeout),
         _ => ExtractedImportNames::default(),
     }
 }

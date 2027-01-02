@@ -49,6 +49,7 @@ pub(in crate::impact) fn classify<'a>(
         .map(|(index, old)| {
             old.is_some_and(|old| {
                 *bytes(&before.items[old], before_bytes) != *worktree(&after.items[index])
+                    || before.items[old].marked_test != after.items[index].marked_test
             })
         })
         .collect();

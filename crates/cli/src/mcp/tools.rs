@@ -1,6 +1,7 @@
 //! The MCP tool table, its JSON Schemas and the mapping from tool arguments to CLI argv.
 //!
-//! Descriptions and enum values are read from the clap definition so they cannot drift from the CLI.
+//! Descriptions and enum values are read from the clap definition so they cannot drift from the CLI;
+//! [`brief`] shortens the wordiest descriptions.
 use super::protocol::RpcError;
 use crate::Cli;
 use arg::Arg;
@@ -9,6 +10,7 @@ use serde_json::{Map, Value, json};
 use std::{ffi::OsString, path::Path};
 
 mod arg;
+mod brief;
 mod catalog;
 mod live;
 
@@ -51,13 +53,21 @@ impl Tool {
 
     fn describe(&self, cli: &Command) -> Value {
         let command = command_definition(cli, self.name);
-        let about = command
-            .and_then(Command::get_about)
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let about = brief::tool(self.name).map_or_else(
+            || {
+                command
+                    .and_then(Command::get_about)
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            },
+            str::to_owned,
+        );
         let mut properties = Map::new();
         for argument in self.arguments() {
             let mut schema = argument.schema(command);
+            if let Some(text) = brief::argument(self.name, argument.name) {
+                schema["description"] = json!(text);
+            }
             if self.name == "status" && argument.name == "paths" {
                 schema["minItems"] = json!(1);
                 schema["maxItems"] = json!(rhumbly_index::MAX_STATUS_PATHS);

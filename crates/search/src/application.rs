@@ -84,6 +84,8 @@ pub struct ApplicationResponse {
     pub revision: Option<Revision>,
     pub freshness: Freshness,
     #[serde(skip)]
+    pub worktree_notice: Option<String>,
+    #[serde(skip)]
     pub unmatched_path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial_reasons: Vec<crate::CoverageReason>,
@@ -106,6 +108,7 @@ impl ApplicationResponse {
             generation: None,
             revision: None,
             freshness: Freshness::Unavailable,
+            worktree_notice: None,
             unmatched_path: None,
             partial_reasons: Vec::new(),
             hidden_prefixes: false,
@@ -147,6 +150,8 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
     let (workspace, ((generation, mut files), _)) = match published {
         Err(rhumbly_index::IndexError::Store(rhumbly_store::StoreError::Interrupted)) => {
             response.truncated = true;
+            crate::WorktreeCheck::incomplete().enforce(request.strict)?;
+            response.worktree_notice = crate::WorktreeCheck::incomplete().notice();
             note(&mut response.partial_reasons, "deadline", None);
             return Ok(response);
         }
@@ -159,6 +164,7 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
                 if request.strict {
                     return Err(SearchError::NoPublishedIndex);
                 }
+                response.worktree_notice = Some(crate::NO_INDEX_NOTICE.to_owned());
                 return Ok(response);
             }
             PublishedState::RootMismatch { index_dir, .. } => {
@@ -182,7 +188,7 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
     }
     let revision_changed = generation.revision != workspace.revision;
     response.generation = Some(generation.id);
-    response.revision = generation.revision;
+    response.revision = generation.revision.clone();
     if files.is_empty() {
         response.unmatched_path = request
             .path_prefix
@@ -190,6 +196,26 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
             .map(|filter| filter.original().to_owned());
     }
     let capped = files.len() > MAX_SCAN_FILES as usize;
+    let drift = if capped {
+        crate::WorktreeCheck::incomplete()
+    } else {
+        crate::WorktreeCheck::compare(
+            &workspace,
+            &generation,
+            &files,
+            deadline.remaining(),
+            |path| {
+                request
+                    .path_prefix
+                    .as_ref()
+                    .is_none_or(|filter| filter.matches(path))
+                    && scan::selected_adapters(request, path.as_str())
+                        .next()
+                        .is_some()
+            },
+        )
+    };
+    drift.enforce(request.strict)?;
     files.truncate(MAX_SCAN_FILES as usize);
     response.truncated = capped;
     if capped {
@@ -235,6 +261,13 @@ pub fn application(request: &ApplicationRequest) -> Result<ApplicationResponse, 
     } else {
         Freshness::Fresh
     };
+    response.freshness = drift.freshness(response.freshness);
+    response.worktree_notice = drift.notice();
+    if response.worktree_notice.is_some() {
+        response
+            .partial_reasons
+            .retain(|reason| reason.reason != "stale");
+    }
     Ok(response)
 }
 

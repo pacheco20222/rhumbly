@@ -9,7 +9,8 @@ pub const MAX_REFERENCES: usize = 200_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceKind {
-    /// A call site, including explicit constructor calls in C# and PHP.
+    /// A call site, including explicit constructor calls in C# and PHP, and a JSX component
+    /// element, which the JSX runtime turns into a call of the component.
     Call,
     /// A Rust macro invocation. Arguments inside the invocation stay unparsed.
     MacroCall,

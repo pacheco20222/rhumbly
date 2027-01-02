@@ -1,6 +1,6 @@
 use crate::{CallSnapshot, StoreError, extraction::valid_text};
 use rhumbly_core::{
-    ByteRange, ExtractedImportName, MAX_IMPORT_NAMES, RelativePath, language_for_path,
+    ByteRange, ExtractedImportName, Language, MAX_IMPORT_NAMES, RelativePath, language_for_path,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -28,6 +28,17 @@ pub struct StoredImportName {
     pub module: Option<String>,
     /// Source range covering the specifier or declared name.
     pub range: ByteRange,
+}
+
+/// A file that binds an imported name under another local name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportAliasRow {
+    pub path: RelativePath,
+    /// Extraction-local ordinal referenced by `reference.import_ordinal`.
+    pub ordinal: u32,
+    pub local: String,
+    pub imported: String,
+    pub module: String,
 }
 
 /// Validates every row against schema 14 CHECK constraints and bounds before publication.
@@ -190,5 +201,49 @@ impl CallSnapshot<'_> {
             rows,
             complete: complete_flag != 0,
         }))
+    }
+
+    /// Imports of `language` that rename what they import, in file and ordinal order. At most
+    /// `limit` rows are read.
+    pub fn import_aliases(
+        &self,
+        language: Language,
+        limit: usize,
+    ) -> Result<Vec<ImportAliasRow>, StoreError> {
+        self.check_deadline()?;
+        let mut statement = self.connection().prepare_cached(
+            "SELECT f.path, n.ordinal, n.local, n.imported, n.module
+             FROM file f
+             CROSS JOIN content c ON c.hash = f.content_hash
+             CROSS JOIN extraction e ON e.content_id = c.id
+             CROSS JOIN import_name n ON n.extraction_id = e.id
+             WHERE f.generation_id = ?1 AND e.language = ?2
+               AND e.extractor IN (SELECT value FROM json_each(?3))
+               AND e.status IN ('ok', 'partial')
+               AND n.local <> n.imported AND n.imported <> '*' AND n.module IS NOT NULL
+             ORDER BY f.path, n.ordinal
+             LIMIT ?4",
+        )?;
+        let mut cursor = statement.query(params![
+            self.generation.id,
+            language.as_str(),
+            self.extractors(),
+            i64::try_from(limit).unwrap_or(i64::MAX),
+        ])?;
+        let mut rows = Vec::new();
+        while let Some(row) = cursor.next()? {
+            let path = RelativePath::new(row.get::<_, String>(0)?)?;
+            if language_for_path(&path) != Some(language) {
+                continue;
+            }
+            rows.push(ImportAliasRow {
+                path,
+                ordinal: row.get(1)?,
+                local: row.get(2)?,
+                imported: row.get(3)?,
+                module: row.get(4)?,
+            });
+        }
+        Ok(rows)
     }
 }

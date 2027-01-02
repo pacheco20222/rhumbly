@@ -6,6 +6,7 @@
 
 pub mod architecture;
 
+mod aliases;
 mod base_declarations;
 mod callees;
 mod callers;
@@ -23,6 +24,7 @@ mod semantic;
 pub(crate) mod source;
 mod state;
 mod types;
+mod uncalled;
 mod unlinked;
 
 pub use cost::{
@@ -44,7 +46,7 @@ use crate::{
 use rhumbly_core::{Language, SymbolKind};
 use rhumbly_index::{PublishedState, read_published_calls};
 use rhumbly_store::{CallDefinition, CallSnapshot, StoreError, SymbolQuery};
-use source::Grounder;
+pub(crate) use source::Grounder;
 use state::State;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +68,23 @@ pub const INVOCABLE: &[SymbolKind] = &[
 
 /// Finds call sites or traverses candidate links in one pinned read transaction.
 pub fn find_calls(start: &Path, request: &CallRequest) -> Result<CallReport, SearchError> {
+    find_calls_inner(start, request, None)
+}
+
+/// Looks up calls for a context query that already checked its pinned generation.
+pub fn find_calls_in_context(
+    start: &Path,
+    request: &CallRequest,
+    generation: rhumbly_store::GenerationId,
+) -> Result<CallReport, SearchError> {
+    find_calls_inner(start, request, Some(generation))
+}
+
+fn find_calls_inner(
+    start: &Path,
+    request: &CallRequest,
+    checked: Option<rhumbly_store::GenerationId>,
+) -> Result<CallReport, SearchError> {
     validate_bounds(request.limit, request.budget_bytes)?;
     let deadline = Deadline::after(request.timeout);
     let name = QualifiedQuery::parse(&request.query)?;
@@ -85,13 +104,24 @@ pub fn find_calls(start: &Path, request: &CallRequest) -> Result<CallReport, Sea
         _ => None,
     };
     let result = read_published_calls(start, request.timeout, |workspace, snapshot| {
+        let drift = crate::WorktreeCheck::unless_checked(
+            checked,
+            workspace,
+            &snapshot.generation,
+            &snapshot.files,
+            deadline,
+            |path| crate::freshness::structural(path, request.language),
+        );
+        if let Err(error) = drift.enforce(request.strict) {
+            return Ok(Err(error));
+        }
         let scope = Scope {
             root: &workspace.root,
             index_dir: workspace.index_dir(),
             qualifier: qualifier.as_deref(),
             deadline,
         };
-        run(&scope, snapshot, request, &name)
+        run(&scope, snapshot, request, &name, drift)
     })?;
     match result {
         PublishedState::Available { snapshot, .. } => snapshot,
@@ -121,6 +151,7 @@ fn run(
     snapshot: &CallSnapshot<'_>,
     request: &CallRequest,
     name: &QualifiedQuery,
+    drift: crate::WorktreeCheck,
 ) -> Result<Result<CallReport, SearchError>, StoreError> {
     let missing = state::missing(snapshot, request);
     if request.strict && missing > 0 {
@@ -132,6 +163,7 @@ fn run(
         snapshot.generation.revision.as_ref(),
     );
     let mut state = State::new(request, snapshot, ground, scope.deadline);
+    state.worktree = Some(drift);
     let mut roots = Vec::new();
     let results = match &request.operation {
         CallQuery::Refs { .. } => match refs::run(&mut state, name.name(), scope.qualifier)? {
@@ -141,6 +173,9 @@ fn run(
         CallQuery::Callers { depth } => {
             roots = state.roots(name)?;
             let found = callers::traverse(&mut state, &roots, *depth)?;
+            if found.is_empty() {
+                uncalled::find(&mut state, name, &roots)?;
+            }
             state.base_declarations = base_declarations::find(&mut state, &roots)?;
             CallResults::Callers(found)
         }

@@ -7,6 +7,9 @@ use rhumbly_core::{Language, RelativePath, language_for_path};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 
+/// Most paths listed for each kind of incomplete extraction in one language.
+const LISTED_PATHS: usize = 100;
+
 /// Published file and fact counts for a supported language.
 #[derive(Debug, Default)]
 pub struct ExtractionCoverage {
@@ -22,6 +25,10 @@ pub struct ExtractionCoverage {
     pub references: u64,
     /// Paths with a persisted failed or timed-out extraction.
     pub error_files: usize,
+    /// The first partly parsed paths in path order, at most 100.
+    pub partial_paths: Vec<RelativePath>,
+    /// The first failed or timed-out paths in path order, at most 100.
+    pub failed_paths: Vec<RelativePath>,
 }
 
 /// Pinned file and extraction counts.
@@ -115,6 +122,21 @@ fn count_extractions(
         counts.error_files += usize::from(!extracted);
         counts.symbols += u64::try_from(row.get::<_, i64>(4)?)?;
         counts.references += u64::try_from(row.get::<_, i64>(5)?)?;
+        match status.as_str() {
+            "ok" => {}
+            "partial" => list(&mut counts.partial_paths, path),
+            _ => list(&mut counts.failed_paths, path),
+        }
     }
     Ok(())
+}
+
+/// Keeps the smallest paths, in order.
+fn list(paths: &mut Vec<RelativePath>, path: RelativePath) {
+    if let Err(index) = paths.binary_search(&path)
+        && index < LISTED_PATHS
+    {
+        paths.insert(index, path);
+        paths.truncate(LISTED_PATHS);
+    }
 }

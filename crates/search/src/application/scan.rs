@@ -29,21 +29,7 @@ pub(super) fn scan(
             return true;
         }
         let path = file.path.as_str();
-        let mut adapters = registry::adapters()
-            .iter()
-            .copied()
-            .filter(|adapter| {
-                adapter.supports(path)
-                    && request
-                        .category
-                        .as_deref()
-                        .is_none_or(|cat| adapter.supports_category(cat))
-                    && request
-                        .adapter
-                        .as_deref()
-                        .is_none_or(|id| id == adapter.descriptor().id)
-            })
-            .peekable();
+        let mut adapters = selected_adapters(request, path).peekable();
         if adapters.peek().is_none() {
             continue;
         }
@@ -104,6 +90,23 @@ pub(super) fn scan(
     }
     response.truncated |= results_full;
     false
+}
+
+pub(super) fn selected_adapters<'a>(
+    request: &'a ApplicationRequest,
+    path: &'a str,
+) -> impl Iterator<Item = &'static dyn registry::AppAdapter> + 'a {
+    registry::adapters().iter().copied().filter(move |adapter| {
+        adapter.supports(path)
+            && request
+                .category
+                .as_deref()
+                .is_none_or(|cat| adapter.supports_category(cat))
+            && request
+                .adapter
+                .as_deref()
+                .is_none_or(|id| id == adapter.descriptor().id)
+    })
 }
 
 fn scan_file(

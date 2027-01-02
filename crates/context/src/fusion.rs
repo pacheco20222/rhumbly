@@ -11,6 +11,7 @@
 use crate::{Channel, Evidence, UnitKind, units::Unit, views};
 use std::path::Path;
 
+mod documents;
 mod overlap;
 
 /// Reciprocal rank fusion constant.
@@ -25,6 +26,8 @@ pub(crate) const EXACT_NAME_BOOST: f64 = 0.05;
 pub(crate) const TEST_PENALTY: f64 = 0.8;
 /// Multiplier for config and documentation hits backed only by path matches.
 const NON_CODE_PATH_PENALTY: f64 = 0.25;
+/// Multiplier for prose and agent instructions, small enough to rank them below source.
+const DOCUMENT_PENALTY: f64 = 0.05;
 
 /// A unit with its final score.
 pub(crate) struct Scored {
@@ -40,11 +43,16 @@ pub(crate) fn contribution(entry: &Evidence) -> f64 {
 /// Merges overlapping units, scores them and orders them by score, then path, then start.
 pub(crate) fn rank(units: Vec<Unit>, task: &str) -> Vec<Scored> {
     let mentions_test = task_mentions_test(task);
+    let mentions_documents = documents::task_mentions_documents(task);
     let mut scored: Vec<Scored> = overlap::merge(units, mentions_test)
         .into_iter()
-        .map(|unit| Scored {
-            score: score(&unit, mentions_test),
-            unit,
+        .map(|unit| {
+            let mut score = score(&unit, mentions_test);
+            let path = unit.path.as_str();
+            if !mentions_documents && documents::is_word_matched_document(path, &unit.evidence) {
+                score = (score * DOCUMENT_PENALTY * 1e6).round() / 1e6;
+            }
+            Scored { score, unit }
         })
         .collect();
     scored.sort_by(|a, b| {
@@ -110,7 +118,7 @@ pub(crate) fn task_mentions_test(task: &str) -> bool {
 }
 
 /// Whether a path is a test file by whole path segment or file-name word: a `test` or `tests`
-/// directory, a stem of `test`/`tests` or starting `test_`, ending `_test`, `_tests`, `Test`
+/// directory, a stem of `test`/`tests` or starting `test_` or `tests_`, ending `_test`, `_tests`, `Test`
 /// or `Tests`, or a `.test.` or `.tests.` name part. Substrings such as `latest` do not match.
 pub(crate) fn is_test_path(path: &str) -> bool {
     let mut directories: Vec<&str> = path.split('/').collect();
@@ -126,6 +134,7 @@ pub(crate) fn is_test_path(path: &str) -> bool {
             .any(|part| matches!(part, "test" | "tests"))
         || matches!(first_part, "test" | "tests")
         || first_part.starts_with("test_")
+        || first_part.starts_with("tests_")
         || ["_test", "_tests", "Test", "Tests"]
             .iter()
             .any(|suffix| first_part.ends_with(suffix))

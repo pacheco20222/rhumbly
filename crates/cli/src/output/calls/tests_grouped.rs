@@ -30,6 +30,7 @@ fn control_characters_in_path_name_and_resolver_are_escaped_on_one_line() {
             count: 1,
             at_least: false,
         },
+        other_targets: Vec::new(),
         depth: 1,
     };
     let rep = report(
@@ -155,6 +156,7 @@ fn links_and_name_match_at_same_site_never_puts_site_in_both() {
                         count: 2,
                         at_least: false,
                     },
+                    other_targets: Vec::new(),
                     depth: 1,
                 },
                 CallerLink {
@@ -164,6 +166,7 @@ fn links_and_name_match_at_same_site_never_puts_site_in_both() {
                         count: 2,
                         at_least: false,
                     },
+                    other_targets: Vec::new(),
                     depth: 1,
                 },
             ],
@@ -222,6 +225,7 @@ fn name_only_rows_print_candidates_once_one_is_not_a_queried_definition() {
                     count: 5,
                     at_least: false,
                 },
+                other_targets: Vec::new(),
                 depth: 1,
             }
         })
@@ -260,6 +264,7 @@ fn name_only_rows_print_candidates_once_one_is_not_a_queried_definition() {
                     count: 5,
                     at_least: false,
                 },
+                other_targets: Vec::new(),
                 depth: 2,
             }
         })
@@ -313,6 +318,7 @@ fn mixed_evidence_tie_takes_first_in_order() {
                         count: 1,
                         at_least: false,
                     },
+                    other_targets: Vec::new(),
                     depth: 1,
                 }],
             }

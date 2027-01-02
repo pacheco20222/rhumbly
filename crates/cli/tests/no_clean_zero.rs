@@ -182,7 +182,7 @@ fn tracked_files_outside_the_comparison_prevent_the_no_changes_claim() {
 
     /// Prepares a file before the commit, or edits it afterwards.
     type Step = fn(&Path);
-    let edits: [(Step, Step); 4] = [
+    let edits: [(Step, Step); 3] = [
         (
             |root| write(root, "src/secrets.rs", "fn key() {}\n"),
             |root| write(root, "src/secrets.rs", "fn key() { other(); }\n"),
@@ -193,13 +193,6 @@ fn tracked_files_outside_the_comparison_prevent_the_no_changes_claim() {
                 write(root, "generated.rs", "fn made() {}\n");
             },
             |root| fs::remove_file(root.join("generated.rs")).expect("delete file"),
-        ),
-        (
-            |root| symlink("web/main.rs", root.join("link.rs")).expect("create link"),
-            |root| {
-                fs::remove_file(root.join("link.rs")).expect("remove link");
-                symlink("api/main.rs", root.join("link.rs")).expect("retarget link");
-            },
         ),
         (
             |_| {},
@@ -325,7 +318,7 @@ fn a_definition_that_cannot_be_called_is_not_reported_as_missing() {
 }
 
 #[test]
-fn partial_names_a_file_that_changed_since_indexing() {
+fn stale_zero_results_report_a_file_change() {
     let repo = tempdir().expect("create workspace");
     write(
         repo.path(),
@@ -341,7 +334,7 @@ fn partial_names_a_file_that_changed_since_indexing() {
     ] {
         let text = run(repo.path(), args);
         assert!(
-            text.contains("changed since indexing: 1 files (lib.rs)"),
+            text.starts_with("index is behind the worktree: 0 added, 1 modified, 0 deleted"),
             "{args:?}: {text}"
         );
         assert!(!text.contains("no indexed definition"), "{args:?}: {text}");

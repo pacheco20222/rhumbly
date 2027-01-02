@@ -83,7 +83,7 @@ fn diff_marks_candidate_fan_out_capped_when_a_reference_has_65_targets() -> Resu
         facts
             .incomplete_reasons
             .iter()
-            .any(|reason| reason == "candidate fan-out capped")
+            .any(|reason| reason.starts_with("candidate fan-out capped"))
     );
     Ok(())
 }

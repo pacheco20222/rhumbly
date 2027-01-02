@@ -46,6 +46,18 @@ fn node_only(request: &QueryRequest) -> bool {
     })
 }
 
+// Queries restricted to symbol nodes and code relationships exclude non-source files.
+fn structural_only(request: &QueryRequest) -> bool {
+    request.pattern.stages.iter().all(|stage| match stage {
+        Stage::With { .. } => true,
+        Stage::Match { patterns, .. } => patterns.iter().all(|chain| {
+            std::iter::once(&chain.first)
+                .chain(chain.hops.iter().map(|(_, node)| node))
+                .all(|node| node.label == Some(rhumbly_graph::NodeKind::Symbol))
+        }),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

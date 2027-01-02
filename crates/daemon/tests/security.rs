@@ -6,7 +6,7 @@ use support::runtime_dir;
 
 use rhumbly_daemon::{
     DaemonClient, DaemonCommand, DaemonConfig, DaemonError, DaemonServer, ErrorCode,
-    RequestEnvelope, SCHEMA_VERSION, SessionToken, ct_eq,
+    RequestEnvelope, ResponseEnvelope, SCHEMA_VERSION, SessionToken, ct_eq,
 };
 use std::{
     fs,
@@ -392,6 +392,33 @@ fn a_silent_or_dropped_connection_does_not_stop_the_daemon() {
         DaemonClient::connect(handle.socket_path(), handle.token().as_str()).expect("reconnect");
     assert!(client.ping().expect("ping").ok);
     drop(client);
+}
+
+/// macOS refuses to set a timeout on a socket that its peer has closed. The rejection that the
+/// peer wrote before closing must still reach the caller.
+#[cfg(unix)]
+#[test]
+fn a_connection_closed_by_a_busy_daemon_still_delivers_the_rejection() {
+    use std::io::Write;
+    let runtime = runtime_dir().expect("runtime");
+    let socket = runtime.path().join("busy.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    let mut client = DaemonClient::connect(&socket, "x").expect("connect");
+    let (mut peer, _) = listener.accept().expect("accept");
+    let busy = ResponseEnvelope::error("", ErrorCode::Busy, "daemon busy");
+    let mut frame = serde_json::to_vec(&busy).expect("frame");
+    frame.push(b'\n');
+    peer.write_all(&frame).expect("reject");
+    drop(peer);
+
+    client
+        .set_timeout(Duration::from_secs(1))
+        .expect("set a timeout on a closed connection");
+    let response = client.ping().expect("the rejection");
+    assert_eq!(response.error.expect("err").code, ErrorCode::Busy);
+
+    let zero = client.set_timeout(Duration::ZERO);
+    assert!(zero.is_err(), "an invalid timeout is still an error");
 }
 
 /// Turning callers away must not hold up the accept thread, however many of them stay connected.

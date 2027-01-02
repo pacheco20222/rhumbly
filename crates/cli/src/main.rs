@@ -194,7 +194,8 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     if let Command::Mcp(options) = cli.command {
-        return mcp::serve_stdio(cli.repo, options);
+        let compact = matches!(cli.format, Some(OutputFormat::Compact));
+        return mcp::serve_stdio(cli.repo, options.with_compact(compact));
     }
     let stdout = std::io::stdout();
     let default_format = if matches!(cli.command, Command::Export(_)) {
@@ -319,17 +320,17 @@ fn run_search(
     if report.truncation.reason == Some(TruncationReason::QueryTimeout) {
         diagnostics::warn_timeout();
     }
-    if report.skipped.stale_files > 0 {
-        eprintln!(
+    if report.worktree_notice.is_none() && report.skipped.stale_files > 0 {
+        diagnostics::say(format!(
             "warning: {} indexed files changed since indexing and were excluded from results; run `rhumbly index`",
             report.skipped.stale_files
-        );
+        ));
     }
     if let (true, Some(cost)) = (report.hits.is_empty(), report.first_result_cost) {
-        eprintln!(
+        diagnostics::say(format!(
             "hint: budget of {} bytes admits no result; the first needs at least {cost} bytes",
             request.budget_bytes
-        );
+        ));
     }
     output.search(&request, &report)
 }

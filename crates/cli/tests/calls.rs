@@ -112,7 +112,7 @@ fn refs_excludes_stale_hits_and_strict_refuses_the_query() {
     fs::write(repo.path().join("calls.rs"), "fn changed() {}").expect("edit indexed source");
 
     let result = report(repo.path(), &["refs", "alpha", "--format", "json"]);
-    assert_eq!(result["snapshot"]["freshness"], "partial");
+    assert_eq!(result["snapshot"]["freshness"], "stale");
     assert!(hits(&result).is_empty());
     rhumbly(repo.path(), &["refs", "alpha", "--strict"])
         .assert()

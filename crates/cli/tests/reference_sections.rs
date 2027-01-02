@@ -192,9 +192,8 @@ fn callers_points_to_base_declarations_without_linking_their_calls() {
     assert!(base.to_string().contains("four.cs"), "{base}");
 }
 
-/// The hint reads other files, which must not change what is said about the results.
 #[test]
-fn a_changed_base_file_does_not_make_the_callers_stale() {
+fn caller_reports_drift_even_when_changed_base_is_only_used_by_the_hint() {
     let repo = indexed(&[
         ("sender.cs", "interface ISender { void Send(); }\n"),
         (
@@ -204,8 +203,8 @@ fn a_changed_base_file_does_not_make_the_callers_stale() {
     ]);
     let sender = repo.path().join("sender.cs");
     fs::write(sender, "interface ISender { void Send(); } // changed\n").expect("change");
-    let reported = report(repo.path(), &["callers", "Mail.Send", "--strict"]);
-    assert_eq!(reported["snapshot"]["freshness"], "fresh", "{reported}");
+    let reported = report(repo.path(), &["callers", "Mail.Send"]);
+    assert_eq!(reported["snapshot"]["freshness"], "stale", "{reported}");
     assert_eq!(reported["skipped"]["stale_files"], 0, "{reported}");
 }
 

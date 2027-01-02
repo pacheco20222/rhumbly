@@ -4,7 +4,7 @@ Status: implemented (slice 8). Requirements: FR-12 (optional MCP transport reusi
 
 ## Goal
 
-`rhumbly mcp [--repo PATH]` runs a Model Context Protocol server over stdio so agents (Claude Code, Codex, others) can call Rhumbly. It is a **thin transport**: every tool call is executed by the existing CLI command handlers, so results are byte-identical to `rhumbly <command> --format json`. No retrieval, validation or output logic is forked.
+`rhumbly mcp [--repo PATH]` runs a Model Context Protocol server over stdio so agents (Claude Code, Codex, others) can call Rhumbly. It is a **thin transport**: every tool call is executed by the existing CLI command handlers, so results are byte-identical to `rhumbly <command> --format jsonl`. When the server is started with an explicit `--format compact`, a result is the CLI's compact text, preceded by the warnings the CLI would print to stderr. No retrieval, validation or output logic is forked.
 
 ## Protocol
 
@@ -25,7 +25,7 @@ Status: implemented (slice 8). Requirements: FR-12 (optional MCP transport reusi
 - The repository is fixed at server start (`--repo`, default `.`). Tools take **no path or repo argument**, so a client cannot widen scope.
 - Each tool argument maps to one argv element of an internal invocation: `["rhumbly", "--format", "json", "--repo", <fixed repo>, <subcommand>, <flags as --name=value>..., "--", <positional>]`. The positional always follows `--`, and flag values use the `--name=value` form, so no client string can be parsed as a flag. Booleans add `--name` only when `true`. Arrays (`kinds`) repeat `--kind=value`. Integers must be JSON non-negative integers; strings must be JSON strings; unknown argument names → `-32602` (do not silently drop).
 - Parse the argv with the same clap `Cli` definition (`try_parse_from`); a clap error becomes `isError: true` with clap's message (no ANSI colour).
-- Run the command with an `Output` writing JSON into an in-memory `Vec<u8>` (output cap: 8 MiB; larger → `isError: true`). Command handlers' stderr warnings continue to go to the process stderr.
+- Run the command with an `Output` writing JSON into an in-memory `Vec<u8>` (output cap: 8 MiB; larger → `isError: true`). In compact mode the output is charged against compact budgets, and warnings that change how the answer must be read are collected and put before it. In JSON mode, command handlers' stderr warnings continue to go to the process stderr.
 - `eval` is **not** exposed.
 
 ## Tools
@@ -43,7 +43,7 @@ Status: implemented (slice 8). Requirements: FR-12 (optional MCP transport reusi
 | `status` | `status` | none |
 | `index` | `index` | none (publishes a new generation; never edits source) |
 
-Each tool has a one-sentence `description` reusing the CLI help text, and `inputSchema` `{"type":"object","properties":{...},"required":[...],"additionalProperties":false}`. Enum and range constraints are stated in the schema where the CLI has them (limit/budget minimum 1; depth 1–3; timeout ≥1).
+Each tool has a one-sentence `description` from the CLI help text, or a shorter wording (`mcp/tools/brief.rs`) that keeps units, defaults and trust warnings, and `inputSchema` `{"type":"object","properties":{...},"required":[...],"additionalProperties":false}`. Enum and range constraints are stated in the schema where the CLI has them (limit/budget minimum 1; depth 1–3; timeout ≥1).
 
 ## Code layout
 

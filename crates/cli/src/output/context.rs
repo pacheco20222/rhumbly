@@ -38,7 +38,12 @@ impl<W: Write> Output<W> {
         }
         let fields = expand::ExpandFields::new(budget, report);
         let compact = fields.compact();
-        self.emit("rhumbly.expand.v1", fields, format_args!("{compact}"))
+        self.emit_with(
+            "rhumbly.expand.v1",
+            &super::Notices::from(report.worktree_notice.clone()),
+            fields,
+            format_args!("{compact}"),
+        )
     }
 }
 
@@ -87,7 +92,9 @@ fn compact_context(report: &ContextReport, selection: &ContextSelection<'_>) -> 
         let _ = write!(text, " {reason}={count}");
     }
     let _ = write!(text, " generation {}", report.generation);
-    if report.freshness == Freshness::Partial {
+    if report.freshness == Freshness::Stale {
+        text.push_str(" stale");
+    } else if report.freshness == Freshness::Partial {
         let _ = write!(text, " partial: {}", report.partial_reasons.join(", "));
     }
     text

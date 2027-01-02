@@ -4,12 +4,19 @@ use rhumbly_core::{ContentHash, Freshness, RelativePath};
 use rhumbly_store::CallSnapshot;
 use rhumbly_workspace::{
     PathPresence, WalkLimits, WalkOutcome, WalkedFile, Workspace,
-    git::{BaseFiles, BaseTree, BlobId, DeletedScope, WorktreeComparer, WorktreeContent},
+    git::{
+        BaseFiles, BaseTree, BlobId, DeletedScope, WorktreeComparer, WorktreeContent, tracked_paths,
+    },
     open_regular_file, path_presence, stamps,
 };
-use std::{collections::BTreeSet, io::Read};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+};
 
 mod files;
+mod links;
+mod merge;
 
 pub(super) struct Comparison<'a, 'index> {
     workspace: &'a Workspace,
@@ -22,6 +29,12 @@ pub(super) struct Comparison<'a, 'index> {
     scope: DeletedScope<'a>,
     comparer: WorktreeComparer<'a>,
     bytes_read: u64,
+    /// Paths in the Git index, or `None` when it cannot be read.
+    tracked: Option<BTreeSet<RelativePath>>,
+    /// Base symlinks, by path.
+    links: BTreeMap<RelativePath, BlobId>,
+    /// Untracked files are compared after every tracked one.
+    comparing_untracked: bool,
 }
 
 impl<'a, 'index> Comparison<'a, 'index> {
@@ -45,6 +58,9 @@ impl<'a, 'index> Comparison<'a, 'index> {
             scope: DeletedScope::new(workspace, base)?,
             comparer: base.worktree_comparer(),
             bytes_read: 0,
+            tracked: tracked_paths(workspace).ok(),
+            links: BTreeMap::new(),
+            comparing_untracked: false,
         })
     }
 
@@ -71,7 +87,8 @@ impl<'a, 'index> Comparison<'a, 'index> {
             self.report.mark_file_set_partial();
             return Ok((Vec::new(), Vec::new()));
         };
-        self.check_walk(&current, &base.gitlinks);
+        self.check_walk(&current, &base);
+        self.links = std::mem::take(&mut base.links);
         let roots = self.merge(base, &current.files)?;
         Ok((roots, current.files))
     }
@@ -80,13 +97,20 @@ impl<'a, 'index> Comparison<'a, 'index> {
         if base.has_gitlinks {
             self.report.note("submodules_not_compared");
         }
-        if base.has_gitlinks || base.has_links {
+        if base.has_gitlinks {
             self.report.mark_uncompared();
         }
     }
 
-    fn check_walk(&mut self, current: &WalkOutcome, gitlinks: &BTreeSet<RelativePath>) {
-        if current.skipped.symlinks > 0 {
+    fn check_walk(&mut self, current: &WalkOutcome, base: &BaseFiles) {
+        let gitlinks = &base.gitlinks;
+        // A symlink that the base also has is compared by its target.
+        let compared = current
+            .links
+            .iter()
+            .filter(|path| base.links.contains_key(*path))
+            .count();
+        if current.skipped.symlinks > compared {
             self.report.mark_uncompared();
         }
         if current.skipped.too_deep > 0 {
@@ -111,46 +135,6 @@ impl<'a, 'index> Comparison<'a, 'index> {
         {
             self.stale();
         }
-    }
-
-    fn merge(&mut self, base: BaseFiles, current: &[WalkedFile]) -> Result<Vec<Root>, ImpactError> {
-        let mut current = current.iter().peekable();
-        let mut roots = Vec::new();
-        for (path, old) in base.blobs {
-            if is_submodule_path(&path, &base.gitlinks) {
-                continue;
-            }
-            while let Some(now) = current.next_if(|file| file.path < path) {
-                if !self.compare_current(now, None, &mut roots)? {
-                    return Ok(self.partial(roots));
-                }
-            }
-            if let Some(now) = current.next_if(|file| file.path == path) {
-                if !self.compare_current(now, Some(old), &mut roots)? {
-                    return Ok(self.partial(roots));
-                }
-            } else {
-                if self.deadline.expired() {
-                    return Ok(self.partial(roots));
-                }
-                if !self.scope.includes(&path) {
-                    self.report.mark_uncompared();
-                } else if !self.compare_missing(&path, old, &mut roots)? {
-                    return Ok(self.partial(roots));
-                }
-            }
-        }
-        for now in current {
-            if !self.compare_current(now, None, &mut roots)? {
-                return Ok(self.partial(roots));
-            }
-        }
-        Ok(roots)
-    }
-
-    fn partial(&mut self, roots: Vec<Root>) -> Vec<Root> {
-        self.report.mark_file_set_partial();
-        roots
     }
 
     fn compare_missing(
@@ -199,9 +183,16 @@ impl<'a, 'index> Comparison<'a, 'index> {
         if !fresh && self.snapshot.is_some() {
             self.stale();
         }
-        let content = match old {
-            Some(id) => self.comparer.compare(&now.path, id, &bytes)?,
-            None => WorktreeContent::Modified,
+        let link = self.links.get(&now.path).copied();
+        let content = match (old, link) {
+            (Some(id), _) => self.comparer.compare(&now.path, id, &bytes)?,
+            (None, Some(id))
+                if self.comparer.links_are_plain_files()
+                    && self.comparer.stores_as(id, &bytes)? =>
+            {
+                WorktreeContent::Unchanged
+            }
+            (None, _) => WorktreeContent::Modified,
         };
         if content == WorktreeContent::Unchanged {
             return Ok(true);
@@ -212,7 +203,7 @@ impl<'a, 'index> Comparison<'a, 'index> {
             fresh,
             crlf_checkout: content == WorktreeContent::ModifiedCrlfCheckout,
         };
-        self.changed(&now.path, old, Some(current), roots)
+        self.changed(&now.path, old.or(link), Some(current), roots)
     }
 
     fn incomplete(&mut self, detail: &'static str) {

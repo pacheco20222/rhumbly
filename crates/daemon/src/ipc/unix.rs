@@ -55,6 +55,20 @@ pub(super) fn bind(socket_path: &Path) -> Result<UnixEndpoint, DaemonError> {
     })
 }
 
+/// Accepts the refusal of a timeout by a socket that the peer has closed: macOS reports it as
+/// EINVAL. Such a socket never blocks, and what the peer wrote before closing stays readable.
+/// A timeout that is invalid in itself has no system error code and stays an error.
+pub(super) fn unless_closed(result: io::Result<()>) -> Result<(), DaemonError> {
+    match result {
+        Err(error)
+            if error.kind() == io::ErrorKind::InvalidInput && error.raw_os_error().is_some() =>
+        {
+            Ok(())
+        }
+        other => other.map_err(DaemonError::Ipc),
+    }
+}
+
 pub(super) fn connect(socket_path: &Path) -> Result<Stream, DaemonError> {
     if let Some(parent) = socket_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let parent_meta =

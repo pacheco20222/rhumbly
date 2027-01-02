@@ -94,7 +94,7 @@ impl IndexArgs {
 
 fn warn(report: &rhumbly_index::IndexReport) {
     for warning in &report.maintenance_warnings {
-        eprintln!("warning: {}", output::escaped(warning));
+        crate::diagnostics::say(format!("warning: {}", output::escaped(warning)));
     }
 }
 

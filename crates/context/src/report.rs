@@ -185,8 +185,10 @@ pub struct ContextReport {
     pub generation: GenerationId,
     /// Git revision of that generation.
     pub revision: Option<Revision>,
-    /// `Partial` when anything was excluded or incomplete, otherwise `Fresh`.
+    /// Freshness of the pinned generation in query scope.
     pub freshness: Freshness,
+    /// Notice about scoped worktree freshness.
+    pub worktree_notice: Option<String>,
     /// Why the snapshot is partial: `stale_files`, `generation_changed`, `query_timeout`,
     /// `missing_extractions`, `partial_extractions` or `invalid_index_entries`.
     pub partial_reasons: Vec<&'static str>,
@@ -221,6 +223,10 @@ pub struct ExpandReport {
     pub generation: GenerationId,
     /// Git revision of that generation.
     pub revision: Option<Revision>,
+    /// Freshness of the pinned generation.
+    pub freshness: Freshness,
+    /// Notice about worktree freshness.
+    pub worktree_notice: Option<String>,
     /// Repository-relative path.
     pub path: RelativePath,
     /// Range the handle names.

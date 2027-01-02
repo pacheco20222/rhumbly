@@ -398,3 +398,26 @@ fn index_scip_stays_inside_the_repository() {
 }
 
 mod traces;
+
+#[test]
+fn the_tool_list_is_short_and_keeps_units_and_trust_warnings() {
+    let response = one(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    assert!(
+        response.to_string().len() < 26_000,
+        "{}",
+        response.to_string().len()
+    );
+    let tools = response["result"]["tools"].as_array().expect("tools");
+    let described = |tool: &str, argument: &str| {
+        tools
+            .iter()
+            .find(|entry| entry["name"] == tool)
+            .and_then(|entry| entry["inputSchema"]["properties"][argument]["description"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(described("implementations", "timeout").contains("ms"));
+    assert!(described("search", "timeout").contains("econds"));
+    assert!(described("semantic", "trust_lsp").contains("local project access"));
+    assert!(described("index", "semantic").contains("--trust-semantic-index"));
+}

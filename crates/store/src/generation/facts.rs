@@ -78,7 +78,23 @@ pub(super) fn generation_facts(
     });
     let mut incomplete_reasons = Vec::new();
     if candidate_fan_out_capped {
-        incomplete_reasons.push("candidate fan-out capped".to_owned());
+        incomplete_reasons.push(format!(
+            "candidate fan-out capped: a call name has {CANDIDATE_FAN_OUT_LIMIT} or more definitions"
+        ));
+    }
+    for (cut, facts) in [
+        (symbol_truncated, "symbols"),
+        (
+            edge_truncated || (candidate_truncated && !candidate_fan_out_capped),
+            "call edges",
+        ),
+    ] {
+        if cut {
+            incomplete_reasons.push(format!(
+                "generation facts exceeded a collection limit: more than {} {facts}",
+                FACT_LIMIT - 1
+            ));
+        }
     }
     Ok(Some(GenerationFacts {
         generation,
@@ -86,6 +102,7 @@ pub(super) fn generation_facts(
         edges,
         truncated: symbol_truncated || edge_truncated || candidate_truncated,
         incomplete_reasons,
+        symbols_comparable: !symbol_truncated,
     }))
 }
 

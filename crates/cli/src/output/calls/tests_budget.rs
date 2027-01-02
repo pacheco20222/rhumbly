@@ -229,6 +229,7 @@ fn build_link(
             count: spec.ambiguity,
             at_least: spec.at_least,
         },
+        other_targets: Vec::new(),
         depth,
     };
     (caller, link)

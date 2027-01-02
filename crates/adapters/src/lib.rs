@@ -16,9 +16,11 @@ mod arity;
 mod arity_go;
 mod arity_script;
 mod ast;
+pub mod cargo_paths;
 pub mod cross_repo;
 mod import_names;
 mod imports;
+pub mod rust_modules;
 pub use ast::{AstQuery, AstQueryError, CaptureStatus, MAX_AST_QUERY_BYTES};
 mod calls;
 mod contracts;
@@ -61,7 +63,7 @@ impl ExtractorId {
 /// Returns the current extractor for a supported language.
 pub fn extractor_for(language: Language) -> &'static dyn StructuralExtractor {
     match language {
-        Language::Rust => &TreeSitter(Language::Rust, ExtractorId("rhumbly.treesitter.rust/13")),
+        Language::Rust => &TreeSitter(Language::Rust, ExtractorId("rhumbly.treesitter.rust/14")),
         Language::CSharp => &TreeSitter(
             Language::CSharp,
             ExtractorId("rhumbly.treesitter.csharp/23"),
@@ -69,11 +71,11 @@ pub fn extractor_for(language: Language) -> &'static dyn StructuralExtractor {
         Language::Php => &TreeSitter(Language::Php, ExtractorId("rhumbly.treesitter.php/20")),
         Language::TypeScript => &TreeSitter(
             Language::TypeScript,
-            ExtractorId("rhumbly.treesitter.typescript/4"),
+            ExtractorId("rhumbly.treesitter.typescript/5"),
         ),
         Language::JavaScript => &TreeSitter(
             Language::JavaScript,
-            ExtractorId("rhumbly.treesitter.javascript/4"),
+            ExtractorId("rhumbly.treesitter.javascript/5"),
         ),
         Language::Go => &TreeSitter(Language::Go, ExtractorId("rhumbly.treesitter.go/4")),
         Language::Python => {

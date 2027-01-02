@@ -8,7 +8,11 @@ use rhumbly_search::symbols::{
     LanguageCoverage, SymbolHit, SymbolProvenance, SymbolReport, SymbolRequest,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, fmt::Write as _, io::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    io::Write,
+};
 
 mod outline;
 mod source;
@@ -30,7 +34,7 @@ impl<W: Write> Output<W> {
         cut.total += report.unexamined_candidates;
         cut.at_least = report.candidate_cap_hit;
         cut.needed = report.whole_source_cost;
-        let mut notices = Notices::from(cut.notice());
+        let mut notices = Notices::from(cut.notice()).with(report.worktree_notice.clone());
         source::notices(&report.results, &mut notices);
         if report.results.is_empty()
             && report.unexamined_candidates == 0
@@ -38,6 +42,7 @@ impl<W: Write> Output<W> {
             && report.truncation.reason.is_none()
             && report.truncation.omitted_results == 0
             && report.skipped.stale_files == 0
+            && report.worktree_notice.is_none()
             && report.skipped.invalid_index_entries == 0
         {
             let kinds = request
@@ -111,11 +116,24 @@ fn compact_text(request: &SymbolRequest, report: &SymbolReport) -> String {
         let _ = write!(text, " (truncated: {})", reason.as_str());
     }
     let _ = write!(text, " generation {}", report.generation);
-    if report.freshness == Freshness::Partial {
-        text.push_str(" partial");
+    if report.freshness != Freshness::Fresh {
+        let _ = write!(text, " {}", report.freshness.as_str());
     }
-    text.push_str(&coverage_note(&report.coverage, request.language));
-    text.push_str(&changed_files(&report.skipped));
+    // Without --lang, the languages of the results are the ones asked about.
+    let asked = match request.language {
+        Some(language) => BTreeSet::from([language]),
+        None => report.results.iter().map(|hit| hit.language).collect(),
+    };
+    let partial = report.freshness == Freshness::Partial;
+    text.push_str(&coverage_note(
+        &report.coverage,
+        &asked,
+        partial,
+        !report.results.is_empty(),
+    ));
+    if report.worktree_notice.is_none() {
+        text.push_str(&changed_files(&report.skipped));
+    }
     if report.unexamined_candidates > 0 {
         let _ = write!(
             text,

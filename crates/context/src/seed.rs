@@ -14,16 +14,19 @@ pub enum Channel {
     Callers,
     /// One-hop candidate callees of a top symbol hit.
     Callees,
+    /// Definitions covering several plain words of the task.
+    Words,
 }
 
 impl Channel {
     /// Every channel in report order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Symbol,
         Self::Path,
         Self::Lexical,
         Self::Callers,
         Self::Callees,
+        Self::Words,
     ];
 
     /// Returns the stable wire label.
@@ -34,6 +37,7 @@ impl Channel {
             Self::Lexical => "lexical",
             Self::Callers => "callers",
             Self::Callees => "callees",
+            Self::Words => "words",
         }
     }
 }

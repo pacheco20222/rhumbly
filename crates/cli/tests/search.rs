@@ -71,8 +71,14 @@ fn strict_search_refuses_stale_index_with_empty_stdout() {
     rhumbly(repo.path(), &["search", "needle", "--format", "json"])
         .assert()
         .success()
-        .stderr(predicate::str::contains("1 indexed files changed"))
-        .stdout(predicate::str::contains("\"freshness\": \"partial\""));
+        .stderr(predicate::str::is_empty())
+        .stdout(
+            predicate::str::contains(
+                "index is behind the worktree: 0 added, 1 modified, 0 deleted",
+            )
+            .count(1)
+            .and(predicate::str::contains("\"freshness\": \"stale\"")),
+        );
     rhumbly(repo.path(), &["search", "needle", "--strict"])
         .assert()
         .failure()
@@ -188,16 +194,20 @@ fn compact_output_escapes_control_characters_in_paths_and_snippets() {
 }
 
 #[test]
-fn compact_summary_reports_partial_freshness() {
+fn compact_search_prints_the_drift_notice_before_results() {
     let repo = indexed_repo();
     fs::write(repo.path().join("main.rs"), "changed needle\n").expect("edit");
 
     rhumbly(repo.path(), &["search", "needle"])
         .assert()
         .success()
-        .stdout(predicate::str::ends_with(
-            "generation 1 partial: 1 stale files (main.rs)\n",
-        ));
+        .stderr(predicate::str::is_empty())
+        .stdout(
+            predicate::str::starts_with(
+                "index is behind the worktree: 0 added, 1 modified, 0 deleted; results can miss them; run `rhumbly index`\n",
+            )
+            .and(predicate::str::contains("-- 0 results generation 1")),
+        );
 }
 
 #[test]

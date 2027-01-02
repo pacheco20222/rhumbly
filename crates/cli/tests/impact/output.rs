@@ -68,6 +68,47 @@ fn mcp_impact_returns_the_same_report_as_the_cli() {
 }
 
 #[test]
+fn budget_notice_is_exposed_in_cli_json_and_mcp() {
+    let repo = repo(&[("change.rs", BEFORE), ("caller.rs", CALLERS)]);
+    indexed_change(repo.path());
+    let cli = report(repo.path(), &["--budget", "1024", "--depth", "2"]);
+    assert!(entries(&cli, "tests").is_empty(), "{cli}");
+    assert!(
+        !entries(&cli["test_recommendation"], "reasons")
+            .contains(&Value::from("no_impacted_tests_found")),
+        "{cli}"
+    );
+    let notices = entries(&cli, "notices");
+    assert!(
+        notices.iter().any(|notice| {
+            notice.as_str().is_some_and(|text| {
+                text.contains("showing") && text.contains(" of ") && text.contains("--budget")
+            })
+        }),
+        "{cli}"
+    );
+
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {
+            "name": "impact",
+            "arguments": {"base": "HEAD", "depth": 2, "budget": 1024}
+        }
+    });
+    let mcp = rhumbly(repo.path(), &["mcp"])
+        .write_stdin(format!("{request}\n"))
+        .assert()
+        .success();
+    let response: Value = serde_json::from_slice(&mcp.get_output().stdout).expect("MCP result");
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let payload = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("report");
+    let mcp: Value = serde_json::from_str(payload).expect("impact report");
+    assert_eq!(entries(&mcp, "notices"), notices);
+}
+
+#[test]
 fn budget_below_required_metadata_fails_without_a_partial_report() {
     let repo = repo(&[("change.rs", BEFORE)]);
     for format in ["compact", "json", "jsonl"] {
@@ -109,6 +150,11 @@ fn compact_truncation_preserves_the_budget_and_reports_an_omission() {
     let text = std::str::from_utf8(stdout).expect("valid UTF-8");
     assert!(text.ends_with('\n'));
     assert!(!text.contains(&path));
+    let first = text.lines().next().expect("compact truncation notice");
+    assert!(
+        first.contains("0 of 1") && first.contains("--budget"),
+        "{text}"
+    );
     assert!(
         text.lines()
             .any(|line| line.starts_with("uncertainty truncated"))
@@ -187,11 +233,12 @@ fn tight_budget_preserves_the_test_and_removes_the_helper_dependent() {
         .as_array_mut()
         .expect("recommendation reasons")
         .push(serde_json::json!("truncated_dependents"));
+    // Allow room for the budget notice while keeping the helper outside the budget.
     let budget = (serde_json::to_vec(&expected)
         .expect("serialize report")
         .len()
-        + 1)
-    .to_string();
+        + 120)
+        .to_string();
 
     let impact = report(repo.path(), &["--depth", "2", "--budget", &budget]);
     let dependents = entries(&impact, "dependents");
@@ -202,4 +249,26 @@ fn tight_budget_preserves_the_test_and_removes_the_helper_dependent() {
     assert_eq!(test["name"], "indirect");
     assert_eq!(entries(&entries(test, "impact_paths")[0], "links").len(), 2);
     assert!(has_reason(&impact, "truncated"));
+}
+
+#[test]
+fn default_compact_budget_keeps_all_tests_that_fit_the_rendered_report() {
+    let callers: String = (0..24)
+        .map(|index| format!("#[test]\nfn reads_{index:02}() {{ change(); }}\n"))
+        .collect();
+    let repo = repo(&[("change.rs", BEFORE), ("caller.rs", &callers)]);
+    indexed_change(repo.path());
+
+    for args in [&["impact"][..], &["tests", "--affected"][..]] {
+        let result = rhumbly(repo.path(), args).assert().success();
+        let stdout = &result.get_output().stdout;
+        assert!(stdout.len() <= 16_384);
+        let text = std::str::from_utf8(stdout).expect("valid UTF-8");
+        let count = text
+            .lines()
+            .filter(|line| line.starts_with("test "))
+            .count();
+        assert_eq!(count, 24, "{text}");
+        assert!(!text.contains("uncertainty truncated"), "{text}");
+    }
 }

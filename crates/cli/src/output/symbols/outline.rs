@@ -23,7 +23,7 @@ impl<W: Write> Output<W> {
         );
         self.emit_with(
             "rhumbly.outline.v1",
-            &Notices::from(cut.notice()),
+            &Notices::from(cut.notice()).with(report.worktree_notice.clone()),
             OutlineFields {
                 path,
                 snapshot: SnapshotFields {
@@ -93,7 +93,9 @@ fn compact_outline(path: &RelativePath, report: &OutlineReport) -> String {
     if let Some(reason) = report.truncation.reason {
         let _ = write!(compact, " (truncated: {})", reason.as_str());
     }
-    if report.freshness == Freshness::Partial {
+    if report.worktree_notice.is_some() {
+        let _ = write!(compact, " {}", report.freshness.as_str());
+    } else if report.freshness == Freshness::Partial {
         let _ = write!(
             compact,
             " partial: only partly parsed ({})",

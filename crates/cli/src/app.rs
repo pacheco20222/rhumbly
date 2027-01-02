@@ -1,8 +1,8 @@
 use crate::{
-    DEFAULT_LIMIT, MAX_LIMIT, TimeoutArg, bounded,
+    DEFAULT_LIMIT, MAX_BUDGET_BYTES, MAX_LIMIT, TimeoutArg, bounded,
     output::{Output, OutputFormat},
 };
-use rhumbly_search::{ApplicationRequest, application};
+use rhumbly_search::{ApplicationRequest, DEFAULT_BUDGET_BYTES, application};
 use std::{io::Write, path::Path};
 
 #[derive(clap::Args)]
@@ -24,6 +24,9 @@ pub(super) struct AppArgs {
     /// Maximum number of facts.
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_parser = |text: &str| bounded(text, MAX_LIMIT))]
     limit: usize,
+    /// Hard limit on the printed bytes. Facts that do not fit are left out.
+    #[arg(long, default_value_t = DEFAULT_BUDGET_BYTES, value_parser = |text: &str| bounded(text, MAX_BUDGET_BYTES))]
+    budget: usize,
     /// Refuse a stale generation in the inspected scope.
     #[arg(long)]
     strict: bool,
@@ -52,6 +55,6 @@ impl AppArgs {
             timeout: self.timeout.get(),
             include_handler_locations: !matches!(output.format(), OutputFormat::Compact),
         })?;
-        output.app(&response, self.describe)
+        output.app(response, self.describe, (self.limit, self.budget))
     }
 }

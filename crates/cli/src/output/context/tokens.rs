@@ -72,9 +72,11 @@ impl<W: Write> Output<W> {
         report: &ContextReport,
         limit: usize,
     ) -> anyhow::Result<()> {
+        let notices = Notices::from(report.worktree_notice.clone());
         let render = |selection: &ContextSelection<'_>| {
             self.render_tokens(
                 "rhumbly.context.v1",
+                &notices,
                 ContextFields::new(bytes, report, selection),
                 || compact_context(report, selection),
                 limit,
@@ -108,9 +110,16 @@ impl<W: Write> Output<W> {
         report: &ExpandReport,
         limit: usize,
     ) -> anyhow::Result<()> {
+        let notices = Notices::from(report.worktree_notice.clone());
         let render = |length| {
             let fields = ExpandFields::new(bytes, report).prefix(length);
-            self.render_tokens("rhumbly.expand.v1", &fields, || fields.compact(), limit)
+            self.render_tokens(
+                "rhumbly.expand.v1",
+                &notices,
+                &fields,
+                || fields.compact(),
+                limit,
+            )
         };
         let output = match render(report.text.len())? {
             Some(output) => output,
@@ -128,11 +137,13 @@ impl<W: Write> Output<W> {
     fn render_tokens(
         &self,
         schema: &'static str,
+        notices: &Notices,
         fields: impl Serialize,
         compact: impl FnOnce() -> String,
         limit: usize,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        let compact = matches!(self.format, OutputFormat::Compact).then(compact);
+        let compact =
+            matches!(self.format, OutputFormat::Compact).then(|| format!("{notices}{}", compact()));
         let mut usage = Usage {
             tokenizer: Tokenizer::RhumblyCodeV1.as_str(),
             tokens_used: 0,
@@ -144,7 +155,7 @@ impl<W: Write> Output<W> {
         loop {
             let mut output = match &compact {
                 Some(text) => compact_usage(text, &usage),
-                None => self.json_with_usage(schema, &fields, &usage)?,
+                None => self.json_with_usage(schema, notices, &fields, &usage)?,
             };
             output.push(b'\n');
             let tokens = count_code_tokens(&output);
@@ -162,12 +173,13 @@ impl<W: Write> Output<W> {
     fn json_with_usage(
         &self,
         schema: &'static str,
+        notices: &Notices,
         fields: impl Serialize,
         usage: &Usage,
     ) -> serde_json::Result<Vec<u8>> {
         let envelope = Envelope {
             schema,
-            notices: &Notices::default(),
+            notices,
             fields: WithUsage { fields, usage },
         };
         match self.format {
@@ -182,13 +194,14 @@ impl<W: Write> Output<W> {
         report: &ContextReport,
         selection: &ContextSelection<'_>,
     ) -> anyhow::Result<Option<Vec<u8>>> {
+        let notices = Notices::from(report.worktree_notice.clone());
         let fields = ContextFields::new(budget, report, selection);
         let mut output = if matches!(self.format, OutputFormat::Compact) {
-            compact_context(report, selection).into_bytes()
+            format!("{notices}{}", compact_context(report, selection)).into_bytes()
         } else {
             let envelope = Envelope {
                 schema: "rhumbly.context.v1",
-                notices: &Notices::default(),
+                notices: &notices,
                 fields,
             };
             match self.format {

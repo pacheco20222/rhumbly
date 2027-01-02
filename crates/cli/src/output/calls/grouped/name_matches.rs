@@ -90,7 +90,11 @@ fn collect_all<'a>(
                 continue;
             }
             note_ambiguity(link.ambiguity);
-            let suffix = format!(" candidate: {}", format_target(&link.target.definition));
+            let mut suffix = format!(" candidate: {}", format_target(&link.target.definition));
+            for other in &link.other_targets {
+                suffix.push_str(", ");
+                suffix.push_str(&format_target(&other.definition));
+            }
             let section = if test_path(&link.site.path) {
                 &mut *tests
             } else {
@@ -207,8 +211,10 @@ fn build_collapsed_rows<'a>(
             if row.seen_sites.insert(skey) {
                 row.sites.push(CallEntry::from_site(&link.site));
             }
-            if row.seen_targets.insert(def_id(&link.target.definition)) {
-                row.targets.push(&link.target.definition);
+            for target in std::iter::once(&link.target).chain(&link.other_targets) {
+                if row.seen_targets.insert(def_id(&target.definition)) {
+                    row.targets.push(&target.definition);
+                }
             }
         }
     }

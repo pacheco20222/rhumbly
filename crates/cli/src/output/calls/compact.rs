@@ -7,7 +7,10 @@ use rhumbly_search::{
     calls::{CallQuery, CallReport, CallRequest, CallResults, CallSite, CandidateTarget},
     symbols::SymbolHit,
 };
-use std::fmt::{self, Display, Formatter};
+use std::{
+    collections::BTreeSet,
+    fmt::{self, Display, Formatter},
+};
 
 /// Compact text of a report, rendered only when that format is selected.
 pub(super) struct Text<'a>(
@@ -70,9 +73,15 @@ fn footer(
         "-- {count} results  generation {}  {}{}",
         report.generation,
         report.freshness.as_str(),
-        call_coverage_note(report, language)
+        call_coverage_note(
+            report,
+            language,
+            count > 0 || report.unknown_names.is_empty()
+        )
     )?;
-    out.write_str(&changed_files(&report.skipped))?;
+    if report.worktree_notice.is_none() {
+        out.write_str(&changed_files(&report.skipped))?;
+    }
     if !report.truncation_reasons.is_empty() {
         let reasons: Vec<_> = report.truncation_reasons.iter().copied().collect();
         write!(out, "  truncated: {}", reasons.join(", "))?;
@@ -84,30 +93,21 @@ fn footer(
 }
 
 /// Calls link within one language, so files of the others cannot have hidden a result.
-fn call_coverage_note(report: &CallReport, language: Option<rhumbly_core::Language>) -> String {
-    let within_language = matches!(
-        report.results,
-        CallResults::Callers(_) | CallResults::Callees(_)
-    );
-    let mut roots = report.roots.iter().map(|root| root.language);
-    let shared = roots
-        .next()
-        .filter(|first| roots.all(|next| next == *first));
-    match language.or(shared.filter(|_| within_language)) {
-        Some(asked) => {
-            let note = coverage_note(&report.coverage, Some(asked));
-            if note.is_empty() && report.freshness == Freshness::Partial {
-                let rest = coverage_note(&report.coverage, None);
-                return if rest.is_empty() {
-                    rest
-                } else {
-                    format!("  {} fully parsed, other languages not", asked.as_str())
-                };
-            }
-            note
-        }
-        None => coverage_note(&report.coverage, None),
-    }
+fn call_coverage_note(
+    report: &CallReport,
+    language: Option<rhumbly_core::Language>,
+    found: bool,
+) -> String {
+    let asked = match language {
+        Some(language) => BTreeSet::from([language]),
+        None => report.roots.iter().map(|root| root.language).collect(),
+    };
+    coverage_note(
+        &report.coverage,
+        &asked,
+        report.freshness == Freshness::Partial,
+        found,
+    )
 }
 
 fn location(site: &CallSite) -> String {

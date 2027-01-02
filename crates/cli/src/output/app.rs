@@ -1,18 +1,68 @@
-use super::{Output, coverage_header, escaped, plural};
+use super::{
+    Output, coverage_header, escaped,
+    notice::{Cut, unmatched_path},
+    plural,
+};
+use anyhow::ensure;
 use rhumbly_adapters::application::AppCategory;
 use rhumbly_core::Certainty;
 use rhumbly_search::{ApplicationResponse, application::ApplicationHit};
 use std::{fmt, io::Write};
 
 impl<W: Write> Output<W> {
+    /// Prints as many facts as fit in the byte budget, `bounds` being the limit and that budget.
     pub(crate) fn app(
+        &mut self,
+        mut response: ApplicationResponse,
+        describe: bool,
+        bounds: (usize, usize),
+    ) -> anyhow::Result<()> {
+        let (limit, budget) = bounds;
+        let (total, at_least) = (response.facts.len(), response.truncated);
+        let mut needed = None;
+        loop {
+            let cut = needed.map(|needed| Cut {
+                noun: "facts",
+                missing_detail: None,
+                shown: response.facts.len(),
+                total,
+                at_least,
+                reason: Some("budget"),
+                limit,
+                budget,
+                budget_used: needed,
+                needed: Some(needed),
+            });
+            let mut encoded = self.empty_like();
+            encoded.app_once(&response, describe, cut.and_then(|cut| cut.notice()))?;
+            let bytes = encoded.into_writer();
+            if bytes.len() <= budget {
+                return self.write_encoded(&bytes);
+            }
+            ensure!(!response.facts.is_empty(), "app report exceeds --budget");
+            needed.get_or_insert(bytes.len());
+            let fitting = response.facts.len() * budget / bytes.len();
+            response
+                .facts
+                .truncate(fitting.min(response.facts.len() - 1));
+            response.truncated = true;
+        }
+    }
+
+    fn app_once(
         &mut self,
         response: &ApplicationResponse,
         describe: bool,
+        cut: Option<String>,
     ) -> anyhow::Result<()> {
-        self.emit_path_filtered(
+        let mut notices = unmatched_path(response.unmatched_path.as_deref())
+            .with(response.worktree_notice.clone());
+        if let Some(cut) = cut {
+            notices.push(cut);
+        }
+        self.emit_with(
             "rhumbly.app.v1",
-            response.unmatched_path.as_deref(),
+            &notices,
             response,
             format_args!("{}", Compact { response, describe }),
         )

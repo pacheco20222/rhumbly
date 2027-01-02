@@ -137,7 +137,9 @@ impl Listing<'_> {
             EntryKind::Blob | EntryKind::BlobExecutable => {
                 self.files.blobs.insert(path, entry.id().detach());
             }
-            EntryKind::Link => self.files.has_links = true,
+            EntryKind::Link => {
+                self.files.links.insert(path, entry.id().detach());
+            }
         }
         Ok(())
     }

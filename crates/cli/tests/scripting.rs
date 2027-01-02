@@ -45,8 +45,8 @@ fn mixed_scripting_workspace_returns_language_scoped_source_evidence() {
     rhumbly(path, &["index"]).assert().success();
 
     for (language, version, filename, kind, match_count) in [
-        ("typescript", 4, "service.ts", "function_declaration", 1),
-        ("javascript", 4, "service.js", "function_declaration", 1),
+        ("typescript", 5, "service.ts", "function_declaration", 1),
+        ("javascript", 5, "service.js", "function_declaration", 1),
         ("python", 5, "service.py", "function_definition", 2),
     ] {
         let symbols = report(path, &["symbol", "Service.send", "--lang", language]);

@@ -23,11 +23,11 @@ Results use the existing `rhumbly.search.v1` envelope with `compact`, `json`, an
 a half-open UTF-8 byte range, and the grammar's versioned AST extractor ID.
 Certainty is `explicit` because the range comes from the syntax tree. The
 snippet shows the capture's first source line. Files with NUL bytes or invalid
-UTF-8 are skipped. Changed files are excluded and cause `partial` freshness.
-The compact footer names the first stale file.
-With `--strict`, a stale file encountered within the search scope causes an
-error. Freshness covers examined files. A missing published generation is an
-error.
+UTF-8 are skipped. Changed files are excluded. Additions, edits and deletions
+in the selected language and path scope make the report `stale` and add a
+notice, including when there are no captures. With `--strict`, drift or an
+incomplete freshness check fails the query. If the index is missing, run
+`rhumbly index`.
 
 Queries are capped at 4 KiB, 64 patterns, and 64 distinct capture names. Files
 larger than 1 MiB are skipped. Rhumbly stops with `candidate_cap` if a file

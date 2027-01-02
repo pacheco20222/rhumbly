@@ -37,7 +37,7 @@ pub use error::StoreError;
 pub use extraction::{CacheKey, CachedExtraction, ExtractionOutcome, ExtractionState};
 pub use gc::{GcOptions, GcReport};
 pub use generation::{GenerationEdge, GenerationFacts, GenerationSymbol};
-pub use import_names::{ImportNames, StoredImportName};
+pub use import_names::{ImportAliasRow, ImportNames, StoredImportName};
 pub use import_resolve::{
     GoModule, GoModules, ImportLookup, ImportMemo, MAX_CONFIG_BYTES, MAX_CONFIG_READS,
     MAX_IMPORT_FILES, MAX_IMPORT_HOPS, PackageManifest, ResolvedGoImport, ResolvedImport, TsConfig,

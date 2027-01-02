@@ -186,6 +186,8 @@ pub struct CallerLink {
     pub site: CallSite,
     /// The definition the call may reach.
     pub target: CandidateTarget,
+    /// Further overloads of `target` that the same call may reach. The call is one result.
+    pub other_targets: Vec<CandidateTarget>,
     /// Indexed definitions sharing the target spelling in the target's language.
     pub ambiguity: DefinitionCount,
     /// Breadth-first distance from a query definition.

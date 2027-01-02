@@ -7,6 +7,8 @@ use crate::impact::{
 use rhumbly_core::{ByteRange, ContentHash, RelativePath, language_for_path};
 use rhumbly_workspace::git::{BlobId, line_hunks};
 
+mod script_tests;
+
 const MAX_HUNKS: usize = 4096;
 const MAX_DIFF_LINES: usize = 50_000;
 
@@ -74,14 +76,16 @@ impl Comparison<'_, '_> {
             after: None,
             binary: false,
             hunks: Vec::new(),
+            untracked: false,
         })
     }
 
-    fn record_file(&mut self, file: FileChange) -> Result<bool, ImpactError> {
+    pub(super) fn record_file(&mut self, mut file: FileChange) -> Result<bool, ImpactError> {
         if self.report.changed_files.len() == self.request.limit {
             self.report.truncate("changed_files_limit");
             return Ok(false);
         }
+        file.untracked = self.comparing_untracked;
         self.report.file(file)
     }
 
@@ -109,6 +113,7 @@ impl Comparison<'_, '_> {
             after: after.and_then(file_evidence),
             binary,
             hunks,
+            untracked: false,
         };
         let changes = if binary {
             None
@@ -128,6 +133,9 @@ impl Comparison<'_, '_> {
         }
         if let Some((old, new)) = changes {
             self.symbols(roots, &old, &new, before, after)?;
+            if let Some(after) = after {
+                self.script_tests(&old, &new, before, after);
+            }
         }
         Ok(true)
     }
@@ -173,6 +181,9 @@ impl Comparison<'_, '_> {
             if change.kind == Change::Deleted {
                 self.report
                     .note("deleted_symbols_have_no_current_callers_check");
+            }
+            if change.kind != Change::Deleted && change.declaration.marked_test {
+                self.report.changed_test(&fact);
             }
             collect_roots(&change, fact, roots, self.report);
         }

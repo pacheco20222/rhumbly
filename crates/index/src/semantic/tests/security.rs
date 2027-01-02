@@ -420,3 +420,72 @@ fn pinned_channel_comes_from_the_closest_toolchain_file_like_rustup() -> io::Res
     );
     Ok(())
 }
+
+#[test]
+fn a_writable_folder_is_named_with_an_override_that_works() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = secure_tempdir()?;
+    let workspace = discover(root.path()).map_err(io::Error::other)?;
+    // The layout of a Homebrew install: a sound binary below a group-writable folder.
+    let cellar = home.path().join("Cellar");
+    fs::create_dir(&cellar)?;
+    let tool = cellar.join("rust-analyzer");
+    fs::write(&tool, "fixture")?;
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
+    fs::set_permissions(&cellar, fs::Permissions::from_mode(0o775))?;
+    let paths = ToolPaths::new(&workspace, None).with_home(home.path().canonicalize()?);
+
+    let error = paths
+        .overrides(None, &[("rust".into(), tool.clone())])
+        .err()
+        .ok_or_else(|| io::Error::other("the group-writable folder must stay refused"))?
+        .to_string();
+
+    assert!(error.contains("group-writable: "), "{error}");
+    assert!(error.contains("Cellar"), "{error}");
+    let option = "--semantic-tool rust=\"$HOME/.local/share/rhumbly/tools/rust-analyzer\"";
+    assert!(error.contains(option), "{error}");
+    let copy = error
+        .split_once("run: ")
+        .and_then(|(_, rest)| rest.split_once(", then "))
+        .ok_or_else(|| io::Error::other(format!("no copy command: {error}")))?
+        .0;
+    let status = std::process::Command::new("sh")
+        .args(["-c", copy])
+        .env("HOME", home.path().canonicalize()?)
+        .status()?;
+    assert!(status.success(), "{copy}");
+    let copied = home.path().join(".local/share/rhumbly/tools/rust-analyzer");
+    let accepted = paths
+        .overrides(None, &[("rust".into(), copied)])
+        .map_err(io::Error::other)?;
+    assert!(accepted.contains_key("rust"));
+    Ok(())
+}
+
+#[test]
+fn a_refused_rustup_proxy_names_how_to_find_the_toolchain_binary() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = secure_tempdir()?;
+    let workspace = discover(root.path()).map_err(io::Error::other)?;
+    // Homebrew rustup: the proxy name links to `rustup`, below a group-writable folder.
+    let bin = home.path().join("Cellar");
+    fs::create_dir(&bin)?;
+    fs::write(bin.join("rustup"), "#!/bin/sh\n")?;
+    fs::set_permissions(bin.join("rustup"), fs::Permissions::from_mode(0o755))?;
+    std::os::unix::fs::symlink("rustup", bin.join("rust-analyzer"))?;
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o775))?;
+    let paths = ToolPaths::new(&workspace, None).with_home(home.path().canonicalize()?);
+
+    let error = paths
+        .overrides(None, &[("rust".into(), bin.join("rust-analyzer"))])
+        .err()
+        .ok_or_else(|| io::Error::other("the group-writable folder must stay refused"))?
+        .to_string();
+
+    assert!(error.contains("group-writable: "), "{error}");
+    assert!(error.contains("`rustup which rust-analyzer`"), "{error}");
+    assert!(error.contains("--semantic-tool rust="), "{error}");
+    assert!(!error.contains("install -m"), "{error}");
+    Ok(())
+}

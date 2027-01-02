@@ -218,7 +218,7 @@ fn ping_status_index_search_symbol_context_and_strict_staleness() {
         .expect("non-strict search");
     assert_eq!(
         non_strict.snapshot.as_ref().expect("snapshot").freshness,
-        "partial"
+        "stale"
     );
 
     let strict_stale = client

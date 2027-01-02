@@ -3,7 +3,41 @@ use crate::names;
 use rhumbly_core::Language;
 use tree_sitter::Node;
 
-pub(super) fn site(language: Language, node: Node<'_>) -> Option<Site<'_>> {
+/// A JSX element that opens or closes itself. Its closing tag is not a second use.
+pub(crate) fn is_jsx_element(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "jsx_opening_element" | "jsx_self_closing_element"
+    )
+}
+
+/// The component that a JSX element uses. Lower-case and dashed names are intrinsic tags, and a
+/// fragment names nothing.
+fn jsx_site<'tree>(node: Node<'tree>, source: &[u8]) -> Option<Site<'tree>> {
+    let name = node.child_by_field_name("name")?;
+    match name.kind() {
+        "identifier" => {
+            let text = crate::names::source_text(source, name)?;
+            let intrinsic =
+                text.starts_with(|first: char| first.is_lowercase()) || text.contains('-');
+            (!intrinsic).then_some(Site::Named(name, None))
+        }
+        "member_expression" => Some(Site::Named(
+            name.child_by_field_name("property")?,
+            Some(name.child_by_field_name("object")?),
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn site<'tree>(
+    language: Language,
+    node: Node<'tree>,
+    source: &[u8],
+) -> Option<Site<'tree>> {
+    if language != Language::Python && is_jsx_element(node) {
+        return jsx_site(node, source);
+    }
     let field = match (language, node.kind()) {
         (Language::Python, "call") => "function",
         (Language::TypeScript | Language::JavaScript, "call_expression") => "function",

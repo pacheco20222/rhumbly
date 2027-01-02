@@ -2,6 +2,7 @@ use super::{CallSite, cost, narrowing, semantic::refs::collect_scip_refs, state:
 use rhumbly_core::{ByteRange, RelativePath};
 use rhumbly_store::{CallDefinition, CallReference, DefinitionScan, StoreError, SymbolQuery};
 
+mod aliases;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -113,6 +114,9 @@ fn calls(
         scan.invalid,
     );
     scan.sites.truncate(cap);
+    if qualifier.is_none() {
+        aliases::append(state, name, &mut scan.sites, cap)?;
+    }
     drop_unresolved_values(state, &mut scan.sites)?;
     let (scip_sites, upgraded_ts) =
         collect_scip_refs(state, name, qualifier, &scan.sites, cap, definitions)?;

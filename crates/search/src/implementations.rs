@@ -13,9 +13,9 @@ use crate::{
     },
     validate_bounds,
 };
-use rhumbly_core::{Freshness, Language, Revision};
+use rhumbly_core::{Freshness, Language, Revision, SymbolKind};
 use rhumbly_index::{GenerationId, PublishedState, read_published_calls};
-use rhumbly_store::{CallSnapshot, StoreError};
+use rhumbly_store::{CallDefinition, CallSnapshot, StoreError};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -86,6 +86,7 @@ pub struct ImplementationReport {
     pub generation: GenerationId,
     pub revision: Option<Revision>,
     pub freshness: Freshness,
+    pub worktree_notice: Option<String>,
     pub resolution: Resolution,
     pub targets: Vec<SymbolHit>,
     pub results: Vec<Implementation>,
@@ -130,6 +131,20 @@ pub fn find_implementations(
         if revision_changed && request.strict {
             return Ok(Err(SearchError::ImplementationRevisionUnavailable));
         }
+        let language = match &query {
+            TargetQuery::Location(path, _) => rhumbly_core::language_for_path(path),
+            TargetQuery::Name(_) => None,
+        };
+        let drift = crate::WorktreeCheck::compare(
+            workspace,
+            &snapshot.generation,
+            &snapshot.files,
+            deadline.remaining(),
+            |path| crate::freshness::structural(path, language),
+        );
+        if let Err(error) = drift.enforce(request.strict) {
+            return Ok(Err(error));
+        }
         let ground = Grounder::new(&workspace.root, &snapshot.files, indexed);
         run(
             snapshot,
@@ -140,6 +155,18 @@ pub fn find_implementations(
             revision_changed,
             workspace.index_dir(),
         )
+        .map(|result| {
+            result.map(|mut report| {
+                report.freshness = drift.freshness(report.freshness);
+                report.worktree_notice = drift.notice();
+                if report.freshness == Freshness::Stale
+                    && matches!(report.resolution, Resolution::Unresolved)
+                {
+                    report.resolution = Resolution::Incomplete;
+                }
+                report
+            })
+        })
     })? {
         PublishedState::Available { snapshot, .. } => snapshot,
         PublishedState::Unavailable(_) => Err(SearchError::NoPublishedIndex),
@@ -178,7 +205,7 @@ fn run(
         || skipped.invalid_index_entries > 0;
     let resolution = match targets.len() {
         2.. => Resolution::Ambiguous,
-        _ if incomplete => Resolution::Incomplete,
+        _ if incomplete || implicit_go(&targets) => Resolution::Incomplete,
         1 => Resolution::Resolved,
         _ if partial_in_scope(&snapshot.coverage, None) > 0 => Resolution::Incomplete,
         _ => Resolution::Unresolved,
@@ -200,6 +227,14 @@ fn run(
         (revision_changed, partial),
         index_dir,
     ))
+}
+
+/// Go types satisfy an interface without naming it, which no base hint records.
+fn implicit_go(targets: &[(CallDefinition, SymbolHit)]) -> bool {
+    targets.iter().any(|(_, hit)| {
+        hit.language == Language::Go
+            && matches!(hit.kind, SymbolKind::Interface | SymbolKind::Method)
+    })
 }
 
 fn finish(
@@ -237,6 +272,7 @@ fn finish(
         generation: snapshot.generation.id,
         revision: snapshot.generation.revision.clone(),
         freshness,
+        worktree_notice: None,
         resolution,
         targets,
         results: collected.hits,

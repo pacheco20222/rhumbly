@@ -66,6 +66,7 @@ impl<W: Write> Output<W> {
         self.emit_path_filtered(
             "rhumbly.deps.v1",
             report.unmatched_path.as_deref(),
+            report.worktree_notice.clone(),
             report,
             format_args!("{compact}"),
         )

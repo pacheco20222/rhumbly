@@ -24,7 +24,7 @@ fn stale_files_are_excluded_and_strict_refuses() {
     );
 
     let report = compile(repo.path(), "Repository.Refresh spawn_worker", 20_000);
-    assert_eq!(report.freshness, Freshness::Partial);
+    assert_eq!(report.freshness, Freshness::Stale);
     assert!(report.partial_reasons.contains(&"stale_files"));
     assert!(report.skipped.stale_files >= 1);
     assert!(

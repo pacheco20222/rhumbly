@@ -205,7 +205,7 @@ pub struct SearchReport {
     pub generation: GenerationId,
     /// Git revision at indexing time.
     pub revision: Option<Revision>,
-    /// `Partial` when any examined file was stale, else `Fresh`.
+    /// Freshness of the pinned generation in query scope.
     pub freshness: Freshness,
     /// Results in deterministic order.
     pub hits: Vec<SearchHit>,
@@ -221,6 +221,8 @@ pub struct SearchReport {
     pub skipped: Skipped,
     /// Original path filter, when no indexed file matched.
     pub unmatched_path: Option<String>,
+    /// Notice about scoped worktree freshness.
+    pub worktree_notice: Option<String>,
 }
 
 /// A search could not run.
@@ -311,6 +313,9 @@ pub enum SearchError {
     /// Strict mode refused stale results.
     #[error("index is stale for {0} files; run `rhumbly index`")]
     Stale(usize),
+    /// The scoped worktree comparison could not finish.
+    #[error("worktree freshness check was incomplete; retry with more time or run `rhumbly index`")]
+    FreshnessUnverified,
     /// The published generation was indexed at a different HEAD.
     #[error("published index revision is stale; run `rhumbly index`")]
     KnowledgeRevisionStale,

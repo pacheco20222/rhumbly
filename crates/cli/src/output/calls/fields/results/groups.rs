@@ -37,19 +37,23 @@ pub(super) fn candidate_groups(
         .into_values()
         .filter_map(|(resolved, links)| {
             let first = links.first().filter(|_| !resolved)?;
+            let targets: Vec<_> = links
+                .iter()
+                .flat_map(|link| std::iter::once(&link.target).chain(&link.other_targets))
+                .collect();
             Some(CandidateGroupFields {
                 site: Some(SiteFields::from(&first.site)),
                 name: &first.site.name,
                 candidate_count: CountFields {
-                    count: links.len(),
+                    count: targets.len(),
                     at_least: false,
                 },
-                sample: links
+                sample: targets
                     .into_iter()
                     .take(CANDIDATE_SAMPLE)
-                    .map(|link| TargetFields {
-                        definition: ResultFields::from(&link.target.definition),
-                        labels: LinkLabels::from(&link.target),
+                    .map(|target| TargetFields {
+                        definition: ResultFields::from(&target.definition),
+                        labels: LinkLabels::from(target),
                     })
                     .collect(),
             })

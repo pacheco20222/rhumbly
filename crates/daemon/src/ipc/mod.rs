@@ -84,7 +84,7 @@ impl Stream {
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<(), DaemonError> {
         match self {
             #[cfg(unix)]
-            Self::Unix(stream) => stream.set_read_timeout(timeout).map_err(DaemonError::Ipc),
+            Self::Unix(stream) => unix::unless_closed(stream.set_read_timeout(timeout)),
             #[cfg(not(unix))]
             Self::Tcp(stream) => stream.set_read_timeout(timeout).map_err(DaemonError::Ipc),
         }
@@ -93,7 +93,7 @@ impl Stream {
     pub(crate) fn set_write_timeout(&self, timeout: Option<Duration>) -> Result<(), DaemonError> {
         match self {
             #[cfg(unix)]
-            Self::Unix(stream) => stream.set_write_timeout(timeout).map_err(DaemonError::Ipc),
+            Self::Unix(stream) => unix::unless_closed(stream.set_write_timeout(timeout)),
             #[cfg(not(unix))]
             Self::Tcp(stream) => stream.set_write_timeout(timeout).map_err(DaemonError::Ipc),
         }

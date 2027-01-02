@@ -54,7 +54,8 @@ impl<W: Write> Output<W> {
             &report.truncation,
             (request.limit, request.budget_bytes, report.budget_used),
         );
-        let mut notices = unmatched_path(report.unmatched_path.as_deref());
+        let mut notices =
+            unmatched_path(report.unmatched_path.as_deref()).with(report.worktree_notice.clone());
         if let Some(notice) = cut.notice() {
             notices.push(notice);
         }

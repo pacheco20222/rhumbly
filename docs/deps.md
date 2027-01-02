@@ -6,7 +6,7 @@
 appears if the filter matches no indexed file of any type. The compact header
 gives the reason for a partial result and names example paths when available.
 
-`--rev` takes the full Git object ID of the published generation. In schema 8, Rhumbly verifies current file bytes against that generation's hashes. Reindex to include added manifests. A changed revision or manifest makes the result stale. Changed manifests are omitted and `--strict` rejects the query. Unsupported input, parse failures, and scan limits can produce partial results. An index with no published generation is unavailable.
+`--rev` takes the full Git object ID of the published generation. In schema 8, Rhumbly verifies current file bytes against that generation's hashes. A changed revision or an added, modified or deleted manifest in scope makes the result stale. Changed manifests are omitted. `--strict` rejects drift and incomplete freshness checks. Run `rhumbly index` to refresh the manifest inventory. Unsupported input, parse failures, and scan limits can produce partial results. An index with no published generation is unavailable.
 
 Registry requirements and locked versions are explicit declarations. Direct local path references can link to an indexed identity in the same ecosystem. Cargo aliases use their declared `package` name when checking the target. Workspace and repository patterns are extracted as declarations. MSBuild extraction reads literal project-file declarations and captures projects without an explicit package or assembly name by their project filename.
 

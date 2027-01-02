@@ -3,12 +3,15 @@
 
 use super::cache::LookupError;
 use crate::calls::state::State;
+use rhumbly_adapters::cargo_paths::{CargoManifest, CrateMap};
 use rhumbly_store::{
     FileRecord, GoModule, GoModules, MAX_CONFIG_BYTES, MAX_CONFIG_READS, PackageManifest, TsConfig,
     parse_go_mod, parse_package_json, parse_tsconfig,
 };
 use rhumbly_workspace::open_regular_file;
 use std::{collections::BTreeMap, io::Read, mem::size_of, path::Path, rc::Rc};
+
+const MAX_CARGO_MANIFESTS: usize = 512;
 
 pub(super) enum PackageEntry {
     Unique(Rc<PackageManifest>),
@@ -22,6 +25,7 @@ pub(super) struct ConfigCache {
     /// `None` = not yet scanned; `Some(None)` = cap/memory hit; `Some(Some(map))` = built.
     packages: Option<Option<BTreeMap<String, PackageEntry>>>,
     go_modules: Option<Option<Rc<GoModules>>>,
+    crate_map: Option<Rc<CrateMap>>,
 }
 
 impl ConfigCache {
@@ -126,6 +130,46 @@ impl ConfigCache {
             self.go_modules = Some(built);
         }
         Ok(self.go_modules.as_ref().and_then(Clone::clone))
+    }
+
+    /// The `Cargo.toml` files of the generation. One that cannot be read is kept as unreadable.
+    pub(super) fn crate_map(
+        &mut self,
+        state: &mut State<'_, '_>,
+    ) -> Result<Rc<CrateMap>, LookupError> {
+        if let Some(map) = &self.crate_map {
+            return Ok(Rc::clone(map));
+        }
+        let mut crates = BTreeMap::new();
+        let mut total = 0usize;
+        for index in 0..state.snapshot.files.len() {
+            if state.stopped() {
+                return Err(LookupError::Aborted);
+            }
+            let record = &state.snapshot.files[index];
+            let path = record.path.as_str();
+            if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
+                continue;
+            }
+            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let folder = folder.to_owned();
+            let read = (crates.len() < MAX_CARGO_MANIFESTS)
+                .then(|| read_verified_record(state.ground.files.root(), record, &mut 0));
+            let manifest = match read {
+                Some(ReadOutcome::Bytes(bytes)) => {
+                    total = total.saturating_add(bytes.len());
+                    CargoManifest::parse(&bytes)
+                }
+                _ => None,
+            };
+            crates.insert(folder, manifest);
+        }
+        if !state.charge_lookup(total) {
+            return Err(LookupError::Aborted);
+        }
+        let map = Rc::new(CrateMap::new(crates));
+        self.crate_map = Some(Rc::clone(&map));
+        Ok(map)
     }
 
     fn build_go_modules(

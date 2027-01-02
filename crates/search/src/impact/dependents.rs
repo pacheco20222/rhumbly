@@ -14,8 +14,10 @@ use rhumbly_core::{
 };
 use rhumbly_store::{CallDefinition, CallSnapshot, StoreError};
 use rhumbly_workspace::{WalkedFile, Workspace};
+mod deeper;
 mod partial;
 mod paths;
+mod select;
 use paths::{node, node_from_definition};
 use std::collections::BTreeMap;
 
@@ -76,7 +78,7 @@ pub(super) fn collect(
     mut roots: Vec<Root>,
     output: &mut ImpactReport,
 ) -> Result<(), ImpactError> {
-    let mut marker_found = false;
+    let mut marker_found = !output.tests.is_empty();
     if let Some(snapshot) = snapshot
         && !deadline.expired()
     {
@@ -90,10 +92,17 @@ pub(super) fn collect(
         && !roots.is_empty()
         && !deadline.expired()
     {
-        marker_found = with_index(workspace, snapshot, request, deadline, files, roots, output)?;
+        marker_found |= with_index(workspace, snapshot, request, deadline, files, roots, output)?;
     }
     if !marker_found {
-        output.note("no_test_markers_found");
+        let note = super::markers::unreached_note(&workspace.root, files, deadline);
+        output.note(
+            if note == "no_test_markers_found" && !output.marker_scan_complete() {
+                "test_markers_unconfirmed"
+            } else {
+                note
+            },
+        );
     }
     Ok(())
 }
@@ -143,13 +152,15 @@ fn with_index(
     let mut edges = Edges::new();
     for group in &groups {
         for link in &group.links {
-            edges
-                .entry(node(&link.target.definition))
-                .or_default()
-                .push((group.caller.as_ref(), link));
+            for target in std::iter::once(&link.target).chain(&link.other_targets) {
+                edges
+                    .entry(node(&target.definition))
+                    .or_default()
+                    .push((group.caller.as_ref(), link));
+            }
         }
     }
-    paths::collect(
+    let marker_found = paths::collect(
         workspace,
         &overlay.files,
         request,
@@ -157,7 +168,18 @@ fn with_index(
         &edges,
         roots,
         output,
-    )
+    )?;
+    let search = deeper::Search {
+        workspace,
+        snapshot,
+        roots: &rows,
+        depth: request.depth,
+        deadline,
+        files,
+        overlay: &overlay,
+    };
+    search.note(output)?;
+    Ok(marker_found)
 }
 
 fn expand_value_types(

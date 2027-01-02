@@ -6,7 +6,7 @@ Run `rhumbly <command> --help` for exact options. Use `--format compact` for ter
 | --- | --- |
 | Show usage and examples | `rhumbly help`, `rhumbly help COMMAND` |
 | Update Rhumbly (uses the network) | `rhumbly update` runs `cargo install --locked --git https://github.com/pacheco20222/rhumbly --branch main rhumbly-cli`. It needs cargo and installs into cargo's bin directory. On Windows, restart running Rhumbly servers and watchers afterwards. |
-| Prepare and monitor an index | `rhumbly init`, `rhumbly index`, `rhumbly status --coverage`, `rhumbly watch` |
+| Prepare and monitor an index | `rhumbly index`, `rhumbly status --coverage`, `rhumbly watch` |
 | Find text, paths, or syntax | `rhumbly search PATTERN --mode literal`. Other modes include `regex`, `path`, and `ast`. Pass `--path GLOB` in any mode; for AST search, pass `--language` with `rust`, `csharp`, `php`, `typescript`, `javascript`, `python`, or `go`. [AST search](search-ast.md) |
 | Find definitions and call sites | `rhumbly symbol QUERY`, `rhumbly refs QUERY` |
 | Read the source of a definition | [`rhumbly symbol QUERY --source`](symbol.md) |
@@ -25,6 +25,34 @@ Run `rhumbly <command> --help` for exact options. Use `--format compact` for ter
 | Run the optional local daemon | `rhumbly daemon start`, `rhumbly daemon status --socket PATH --token-file PATH`, `rhumbly daemon stop --socket PATH --token-file PATH` |
 | Browse a local graph | `rhumbly ui --port 0` or `rhumbly ui --token-file NEW_PATH` |
 | Work with development evaluation data | `rhumbly eval --help`. [Evaluation harness](../eval/README.md) |
+
+## What compact output leaves out
+
+- `index` prints only the counters that are not zero, and `status --coverage`
+  only languages and columns with a count. JSON has all of them.
+- `search` lists files in `.agents`, `.claude`, `.codex`, `.cursor` and
+  `.gemini` folders after all others, so they do not fill `--limit` first. To
+  leave a folder out of the index, list it in `.rhumblyignore`, which uses
+  `.gitignore` syntax.
+- `app --budget BYTES` (default 65536) is a hard limit on the printed result.
+  A cut answer starts with `showing N of M facts`.
+
+## Freshness of indexed results
+
+Run `rhumbly index` to publish the first index or refresh it after edits.
+Queries check the current worktree against the generation they read. Added,
+modified and deleted files in scope make the result `stale`, even when
+there are zero matches. Renames count as a deletion and an addition. The
+first compact notice and the JSON `notices` list explain what changed and how
+to refresh. Where supported, `--strict` returns an error for drift or an
+incomplete freshness check. Queries never refresh the index on their own.
+
+Lexical and path search check eligible files under `--path`, if supplied.
+Structural lookups check supported source languages and honor their language
+and path filters. Other queries check the files used by their facts. Use
+`status` for the whole worktree. The check uses file size and modification
+time to skip hashing files with matching metadata. An edit that preserves
+both stamps may still be caught when the query verifies source bytes.
 
 `rhumbly graph` reads a pinned SQLite generation and supports `compact`, `json`,
 and `jsonl`. The default summary reports node and edge counts, certainty, and

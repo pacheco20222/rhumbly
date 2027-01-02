@@ -1,4 +1,4 @@
-use super::{hierarchy::Chain, last_segment, path_qualifier_allows, same};
+use super::{hierarchy::Chain, last_segment, module_path::admissible, path_qualifier_allows, same};
 use crate::{
     calls::{CandidateTarget, cost::NAME_MATCH},
     symbols::SymbolHit,
@@ -41,6 +41,18 @@ pub(in crate::calls) enum Targets<'a> {
     NamedContainer(String),
     /// Nothing says which class the receiver has.
     UnknownReceiver,
+    /// The definitions of one file that a Rust path or `use` names.
+    RustDefined {
+        file: String,
+        starts: Vec<u64>,
+        imported: bool,
+        /// The module has one definition of the name.
+        certain: bool,
+    },
+    /// A Rust `use` rename of a name that no module is proven to define.
+    RustRenamed(String),
+    /// A Rust path that ends in a type, which never names a free function.
+    RustTypePath,
     /// A Rust macro invocation links only to macro definitions.
     Macro {
         receiver: ReceiverKind,
@@ -77,12 +89,29 @@ pub(in crate::calls) enum Targets<'a> {
     },
 }
 
+/// `crate::name!()` names no module or type, so it stays open to every macro of the name.
+fn keywords_only(qualifier: &str, definition: &CallDefinition) -> bool {
+    admissible(qualifier, definition)
+        && qualifier
+            .split('.')
+            .all(|segment| matches!(segment, "crate" | "self" | "super"))
+}
+
 impl Targets<'_> {
     pub(in crate::calls) fn allows(&self, definition: &CallDefinition) -> bool {
         let container = definition.symbol.container.as_deref();
         match self {
             Self::Name => true,
             Self::Empty | Self::UnknownReceiver => false,
+            Self::RustDefined { file, starts, .. } => {
+                definition.symbol.path.as_str() == file
+                    && definition
+                        .symbol
+                        .range
+                        .is_some_and(|range| starts.contains(&range.start()))
+            }
+            Self::RustRenamed(qualifier) => admissible(qualifier, definition),
+            Self::RustTypePath => definition.symbol.kind != SymbolKind::Function,
             Self::Local { member, fold } => same(container, member.as_deref(), *fold),
             Self::BaseFallback { name, fold } => {
                 !same(container.and_then(last_segment), Some(name), *fold)
@@ -100,7 +129,8 @@ impl Targets<'_> {
                 qualifier,
             } => {
                 definition.symbol.kind == SymbolKind::Macro
-                    && path_qualifier_allows(*receiver, *qualifier, container, false)
+                    && (path_qualifier_allows(*receiver, *qualifier, container, false)
+                        || qualifier.is_some_and(|path| keywords_only(path, definition)))
             }
             Self::Plain { scope, path } => {
                 definition.symbol.kind == SymbolKind::Function
@@ -145,7 +175,18 @@ impl Targets<'_> {
             | Self::UnknownReceiver
             | Self::BaseFallback { .. }
             | Self::WrittenOwner(_)
-            | Self::NamedContainer(_) => (Certainty::Candidate, NAME_MATCH, "rhumbly.namematch/1"),
+            | Self::NamedContainer(_)
+            | Self::RustRenamed(_)
+            | Self::RustTypePath => (Certainty::Candidate, NAME_MATCH, "rhumbly.namematch/1"),
+            Self::RustDefined { certain: false, .. } => {
+                (Certainty::Candidate, NAME_MATCH, "rhumbly.namematch/1")
+            }
+            Self::RustDefined { imported: true, .. } => {
+                (Certainty::Inferred, "imported", "rhumbly.import/1")
+            }
+            Self::RustDefined { .. } => {
+                (Certainty::Inferred, "module_path", "rhumbly.modulepath/1")
+            }
             Self::WrittenClass(_) => (
                 Certainty::Inferred,
                 "receiver_type",

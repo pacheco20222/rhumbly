@@ -188,6 +188,9 @@ struct LinkFields<'a> {
     target: ResultFields<'a>,
     #[serde(flatten)]
     labels: LinkLabels<'a>,
+    /// Further overloads that the same call may reach.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_targets: Vec<TargetFields<'a>>,
     ambiguity: CountFields,
     depth: usize,
 }
@@ -198,6 +201,14 @@ impl<'a> From<&'a CallerLink> for LinkFields<'a> {
             site: SiteFields::from(&link.site),
             target: ResultFields::from(&link.target.definition),
             labels: LinkLabels::from(&link.target),
+            other_targets: link
+                .other_targets
+                .iter()
+                .map(|target| TargetFields {
+                    definition: ResultFields::from(&target.definition),
+                    labels: LinkLabels::from(target),
+                })
+                .collect(),
             ambiguity: CountFields::from(link.ambiguity),
             depth: link.depth,
         }

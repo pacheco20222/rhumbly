@@ -31,7 +31,7 @@ fn stale_target_file_excludes_target_without_falling_back_to_other_definitions()
     .expect("mutate x.ts on disk");
 
     let report = query_report(workspace.path(), "run", CallQuery::Callees, None);
-    assert_eq!(report.freshness, Freshness::Partial);
+    assert_eq!(report.freshness, Freshness::Stale);
     let calls = callees(&report.results);
     assert_eq!(calls.len(), 1);
     assert!(

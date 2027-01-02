@@ -168,7 +168,21 @@ impl Outgoing {
         else {
             return Ok(true);
         };
-        let Some(scan) = self.targets.rows(state, &reference.name, root.1.language)? else {
+        let call = narrowing::Site {
+            reference,
+            path: &root.0.symbol.path,
+            language: definition.language,
+            enclosing: Some(&root.0),
+        };
+        let mut renamed = None;
+        let scan = match narrowing::renamed(state, &mut self.owners, &mut self.targets, &call)? {
+            Some((scan, selection)) => {
+                renamed = Some(selection);
+                Some(scan)
+            }
+            None => self.targets.rows(state, &reference.name, root.1.language)?,
+        };
+        let Some(scan) = scan else {
             return Ok(false);
         };
         let total = count(
@@ -186,15 +200,18 @@ impl Outgoing {
             None => state.pack.remaining() - needed,
         };
         let limits = (budget, state.limits().target_cap);
-        let policy = narrowing::narrow(
-            state,
-            &mut self.owners,
-            reference,
-            &root.0.symbol.path,
-            definition.language,
-            Some(&root.0),
-            Some(&scan),
-        )?;
+        let policy = match renamed {
+            Some(selection) => selection,
+            None => narrowing::narrow(
+                state,
+                &mut self.owners,
+                reference,
+                &root.0.symbol.path,
+                definition.language,
+                Some(&root.0),
+                Some(&scan),
+            )?,
+        };
         let listed = list_targets(state, &policy, &scan.definitions, limits);
         if let Some(compact) = compact_budget {
             let callee = callee(root, site, listed, total);

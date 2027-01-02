@@ -70,14 +70,14 @@ pub(crate) fn call_ordinals(language: Language, source: &str, name: &str) -> Vec
 }
 
 #[test]
-fn extractor_ids_bumped_for_ts_js_python_only() {
+fn extractor_ids_follow_output_changes() {
     assert_eq!(
         extractor_for(Language::TypeScript).id().as_str(),
-        "rhumbly.treesitter.typescript/4"
+        "rhumbly.treesitter.typescript/5"
     );
     assert_eq!(
         extractor_for(Language::JavaScript).id().as_str(),
-        "rhumbly.treesitter.javascript/4"
+        "rhumbly.treesitter.javascript/5"
     );
     assert_eq!(
         extractor_for(Language::Python).id().as_str(),
@@ -85,7 +85,7 @@ fn extractor_ids_bumped_for_ts_js_python_only() {
     );
     assert_eq!(
         extractor_for(Language::Rust).id().as_str(),
-        "rhumbly.treesitter.rust/13"
+        "rhumbly.treesitter.rust/14"
     );
     assert_eq!(
         extractor_for(Language::CSharp).id().as_str(),

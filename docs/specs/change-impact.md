@@ -65,7 +65,7 @@ rhumbly impact [--base <rev>] [--depth 1..3] [--limit N] [--budget BYTES] [--str
    - `unsupported_language_files`
    - `deleted_symbols_have_no_current_callers_check`
    - `renames_not_detected`
-   - `no_test_markers_found`
+   - `no_test_markers_found`, `test_markers_not_reached`, or `test_markers_unconfirmed`, depending on what a bounded marker scan established
    - `submodules_not_compared`
    - `type_usages_not_expanded`
 
@@ -74,7 +74,7 @@ rhumbly impact [--base <rev>] [--depth 1..3] [--limit N] [--budget BYTES] [--str
 ## Bounds
 
 - `--timeout` (default 10 s) is checked between operations. It is soft per file because an individual line diff cannot be cancelled.
-- The byte `--budget` is a hard limit across all sections. Budget truncation drops dependents without test matches first, then removes test references together with their dependents.
+- The byte `--budget` is a hard limit across all sections. Charge the selected encoding. Budget truncation drops dependents without test matches first, then removes test references together with their dependents. A cut appears on the first compact line and in structured `notices` with retained and known total counts.
 - The base-side extraction uses the existing per-file node, time and size limits.
 - A changed-files cap and a changed-symbols cap apply. Hitting either is a truncation reason.
 - Traversal depth is at most 3, and the existing `CallLimits` apply.
@@ -109,7 +109,7 @@ rhumbly impact [--base <rev>] [--depth 1..3] [--limit N] [--budget BYTES] [--str
 
 ## Affected-tests command
 
-`rhumbly tests --affected` is a thin view of this report, schema `rhumbly.tests.v1`. It lists each test's path, name, match reason, and certainty. `--diff` selects the same base revision as `--base`. When `uncertainty` is empty the recommendation is `reported_tests`. Any uncertainty recommends `full_suite`, except `no_changes`: a comparison of every tracked file that found no change leaves nothing to test. Neither value claims that the suite is a complete safe subset. The command does not execute tests.
+`rhumbly tests --affected` is a thin view of this report, schema `rhumbly.tests.v1`. It lists directly changed test definitions and tests reached through caller evidence. The projection shows each test’s path, name, match reason, and certainty. Its budget covers the test view. `--diff` selects the same base revision as `--base`. When `uncertainty` is empty the recommendation is `reported_tests`. Any uncertainty recommends `full_suite`, except `no_changes`: a comparison of every tracked file that found no change leaves nothing to test. Neither value claims that the suite is a complete safe subset. The command does not execute tests.
 
 ## Evaluation
 

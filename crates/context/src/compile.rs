@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 /// Compiles the smallest verifiable context for a task from the published generation.
 ///
 /// Stages, each bounded and reported: intent terms, candidate channels (symbol, relationship
-/// expansion, path, lexical), unit resolution against hash-verified bytes, reciprocal rank
+/// expansion, path, lexical, words), unit resolution against hash-verified bytes, reciprocal rank
 /// fusion, overlap merging and byte-budget packing. All reads are checked against the
 /// generation pinned at the start. Never writes to the index or the workspace.
 pub fn compile(start: &Path, request: &ContextRequest) -> Result<ContextReport, ContextError> {
@@ -33,6 +33,8 @@ pub fn compile(start: &Path, request: &ContextRequest) -> Result<ContextReport, 
         &found.found,
         &found.generic,
     )?);
+    let mentions_test = fusion::task_mentions_test(&request.task);
+    seeds.extend(channels::words(&mut run, terms, mentions_test)?);
     let resolved = units::resolve(&mut run, seeds)?;
     let packed = pack::pack(&mut run, fusion::rank(resolved, &request.task));
     finish(run, extracted, packed)
@@ -115,11 +117,14 @@ fn finish(run: Run<'_>, extracted: Terms, packed: Packed) -> Result<ContextRepor
     Ok(ContextReport {
         generation: run.generation,
         revision: run.revision.clone(),
-        freshness: if partial_reasons.is_empty() {
+        worktree_notice: run.worktree.notice(),
+        freshness: run.worktree.freshness(if skipped.stale_files > 0 {
+            Freshness::Stale
+        } else if partial_reasons.is_empty() {
             Freshness::Fresh
         } else {
             Freshness::Partial
-        },
+        }),
         partial_reasons,
         text_bytes: run.request.task.len(),
         truncation: truncation(&run, extracted.capped, &packed, &channels),

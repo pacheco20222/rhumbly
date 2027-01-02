@@ -16,6 +16,7 @@ mod imported;
 mod method_values;
 mod php;
 mod plain;
+mod rust;
 use imported::ImportResolver;
 use method_values::method_value_targets;
 
@@ -153,45 +154,63 @@ pub(super) fn collect_call_edges(
             if !builder.contains_node(source) {
                 continue;
             }
-            let key = normalize_key(extraction.language, &reference.name);
-            let Some(candidates) = lookup.invocable_by_name.get(&(extraction.language, key)) else {
-                continue;
-            };
-            let method_value = reference.kind == ReferenceKind::MethodValue;
-            let (targets, certainty) = if method_value {
-                method_value_targets(
-                    &reference,
-                    enclosing,
-                    candidates,
-                    symbols,
-                    extraction.language,
-                )
-            } else if !nodes_truncated
-                && let Some(targets) = import_resolver.targets(
+            // Without every node, a second definition could be missing.
+            let linked = if nodes_truncated {
+                None
+            } else {
+                rust::linked(
+                    &mut import_resolver,
                     extraction.language,
                     &reference,
                     &extraction.path,
-                    candidates,
                     symbols,
                     lookup,
                 )?
-            {
-                (targets, Certainty::Inferred)
-            } else if !nodes_truncated
-                && let Some(target) =
-                    plain::target(&reference, &extraction.path, candidates, symbols, lookup)
-            {
-                (vec![target], Certainty::Inferred)
+            };
+            let method_value = reference.kind == ReferenceKind::MethodValue;
+            let (targets, certainty) = if let Some(linked) = linked {
+                linked
             } else {
-                narrow_targets(
-                    extraction.language,
-                    &reference,
-                    enclosing,
-                    candidates,
-                    symbols,
-                    lookup,
-                    bases,
-                )
+                let key = normalize_key(extraction.language, &reference.name);
+                let found = lookup.invocable_by_name.get(&(extraction.language, key));
+                let Some(candidates) = found else {
+                    continue;
+                };
+                if method_value {
+                    method_value_targets(
+                        &reference,
+                        enclosing,
+                        candidates,
+                        symbols,
+                        extraction.language,
+                    )
+                } else if !nodes_truncated
+                    && let Some(targets) = import_resolver.targets(
+                        extraction.language,
+                        &reference,
+                        &extraction.path,
+                        candidates,
+                        symbols,
+                        lookup,
+                    )?
+                {
+                    (targets, Certainty::Inferred)
+                } else if !nodes_truncated
+                    && let Some(target) =
+                        plain::target(&reference, &extraction.path, candidates, symbols, lookup)
+                {
+                    (vec![target], Certainty::Inferred)
+                } else {
+                    narrow_targets(
+                        extraction.language,
+                        &reference,
+                        enclosing,
+                        candidates,
+                        symbols,
+                        lookup,
+                        bases,
+                    )
+                }
             };
             for target in targets {
                 if !builder.contains_node(&target.id) {
@@ -300,7 +319,12 @@ fn narrow_targets<'a>(
         });
         return (inherited, Certainty::Candidate);
     }
-    let certainty = if matched.len() == 1 {
+    let path_to_free = language == Language::Rust
+        && reference.receiver == ReceiverKind::Path
+        && matched
+            .iter()
+            .any(|sym| rhumbly_adapters::rust_modules::is_free(sym.kind));
+    let certainty = if matched.len() == 1 && !path_to_free {
         Certainty::Inferred
     } else {
         Certainty::Candidate

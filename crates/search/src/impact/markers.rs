@@ -3,8 +3,10 @@ use crate::{deadline::Deadline, read_verified, symbols::SymbolHit};
 use rhumbly_adapters::{ExtractLimits, TestMarkers};
 use rhumbly_core::{Freshness, Language, RelativePath, language_for_path};
 use rhumbly_store::FileRecord;
+use rhumbly_workspace::{WalkedFile, open_regular_file};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Read,
     path::Path,
 };
 
@@ -51,7 +53,7 @@ impl<'a> MarkerCache<'a> {
     }
 
     pub(super) fn register(&mut self, hit: &'a SymbolHit) {
-        if hit.language == Language::Go && !hit.path.as_str().ends_with("_test.go") {
+        if !supports_markers(hit.language, &hit.path) {
             return;
         }
         self.candidates
@@ -89,9 +91,7 @@ impl<'a> MarkerCache<'a> {
             report.freshness = Freshness::Stale;
             return BTreeSet::new();
         }
-        let mut limits = ExtractLimits::default();
-        limits.timeout = limits.timeout.min(self.deadline.remaining());
-        let Ok(markers) = TestMarkers::parse(hit.language, &bytes, &limits) else {
+        let Ok(markers) = parse(hit.language, &bytes, self.deadline) else {
             report.truncate("test_markers_unavailable");
             return BTreeSet::new();
         };
@@ -105,4 +105,70 @@ impl<'a> MarkerCache<'a> {
             })
             .collect()
     }
+}
+
+pub(super) fn supports_markers(language: Language, path: &RelativePath) -> bool {
+    language != Language::Go || path.as_str().ends_with("_test.go")
+}
+
+pub(super) fn parse<'a>(
+    language: Language,
+    source: &'a [u8],
+    deadline: Deadline,
+) -> Result<TestMarkers<'a>, rhumbly_adapters::AdapterError> {
+    let mut limits = ExtractLimits::default();
+    limits.timeout = limits.timeout.min(deadline.remaining());
+    TestMarkers::parse(language, source, &limits)
+}
+
+/// Only needed when no marked test was reached. A negative result requires a complete scan.
+pub(super) fn unreached_note(
+    root: &Path,
+    files: &[WalkedFile],
+    deadline: Deadline,
+) -> &'static str {
+    const MAX_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_SCAN_FILES: usize = 512;
+    let mut complete = true;
+    let mut bytes_left = MAX_SCAN_BYTES;
+    let eligible = files.iter().filter_map(|file| {
+        let language = language_for_path(&file.path)?;
+        supports_markers(language, &file.path).then_some((file, language))
+    });
+    for (index, (file, language)) in eligible.enumerate() {
+        if deadline.expired() || index == MAX_SCAN_FILES || file.size > bytes_left {
+            return "test_markers_unconfirmed";
+        }
+        bytes_left -= file.size;
+        match scan_file(root, file, language, deadline) {
+            Some(true) => return "test_markers_not_reached",
+            Some(false) => {}
+            None => complete = false,
+        }
+    }
+    if complete {
+        "no_test_markers_found"
+    } else {
+        "test_markers_unconfirmed"
+    }
+}
+
+fn scan_file(
+    root: &Path,
+    file: &WalkedFile,
+    language: Language,
+    deadline: Deadline,
+) -> Option<bool> {
+    if file.size > ExtractLimits::default().max_input_bytes as u64 {
+        return None;
+    }
+    let reader = open_regular_file(root, &file.path).ok()??;
+    let mut bytes = Vec::new();
+    reader.take(file.size + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != file.size {
+        return None;
+    }
+    parse(language, &bytes, deadline)
+        .ok()?
+        .any(deadline.remaining())
 }

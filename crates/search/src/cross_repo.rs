@@ -73,6 +73,8 @@ pub struct CrossRepoResponse {
     pub revision: Option<Revision>,
     pub freshness: Freshness,
     #[serde(skip)]
+    pub worktree_notice: Option<String>,
+    #[serde(skip)]
     pub unmatched_path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial_reasons: Vec<crate::CoverageReason>,
@@ -92,14 +94,15 @@ pub fn cross_repo(request: &CrossRepoRequest) -> Result<CrossRepoResponse, Searc
             .as_ref()
             .is_none_or(|filter| filter.matches_str(path))
     };
+    let manifest_matches = |path: &str| {
+        rhumbly_adapters::cross_repo::ecosystem(path)
+            .is_some_and(|ecosystem| request.ecosystem.is_none_or(|filter| filter == ecosystem))
+    };
     let manifest_snapshot = read_published_matching_files(
         &request.repo,
         deadline.remaining(),
         scan::MAX_MANIFESTS + 1,
-        |path| {
-            rhumbly_adapters::cross_repo::ecosystem(path)
-                .is_some_and(|ecosystem| request.ecosystem.is_none_or(|filter| filter == ecosystem))
-        },
+        manifest_matches,
         request
             .path_prefix
             .as_ref()
@@ -113,7 +116,12 @@ pub fn cross_repo(request: &CrossRepoRequest) -> Result<CrossRepoResponse, Searc
         Ok(PublishedState::Unavailable(_)) if request.strict => {
             return Err(SearchError::NoPublishedIndex);
         }
-        Ok(PublishedState::Unavailable(_)) => return Ok(empty(Freshness::Unavailable)),
+        Ok(PublishedState::Unavailable(_)) => {
+            return Ok(CrossRepoResponse {
+                worktree_notice: Some(crate::NO_INDEX_NOTICE.to_owned()),
+                ..empty(Freshness::Unavailable)
+            });
+        }
         Ok(PublishedState::RootMismatch { index_dir, .. }) => {
             return Err(SearchError::RootMismatch(index_dir));
         }
@@ -122,6 +130,7 @@ pub fn cross_repo(request: &CrossRepoRequest) -> Result<CrossRepoResponse, Searc
         {
             return Ok(CrossRepoResponse {
                 truncated: true,
+                worktree_notice: crate::WorktreeCheck::incomplete().notice(),
                 partial_reasons: vec![crate::CoverageReason {
                     reason: "deadline",
                     paths: Vec::new(),
@@ -141,6 +150,18 @@ pub fn cross_repo(request: &CrossRepoRequest) -> Result<CrossRepoResponse, Searc
     if request.strict && revision_changed {
         return Err(SearchError::StaleRevision);
     }
+    let drift = if files.len() > scan::MAX_MANIFESTS {
+        crate::WorktreeCheck::incomplete()
+    } else {
+        crate::WorktreeCheck::compare(
+            &workspace,
+            &generation,
+            &files,
+            deadline.remaining(),
+            |path| path_matches(path.as_str()) && manifest_matches(path.as_str()),
+        )
+    };
+    drift.enforce(request.strict)?;
     if request.path_prefix.is_none() {
         files.sort_by_key(|file| is_lockfile(&file.path));
     }
@@ -151,6 +172,13 @@ pub fn cross_repo(request: &CrossRepoRequest) -> Result<CrossRepoResponse, Searc
         deadline,
     );
     let mut report = finish(request, generation, revision_changed, scan, deadline)?;
+    report.freshness = drift.freshness(report.freshness);
+    report.worktree_notice = drift.notice();
+    if report.worktree_notice.is_some() {
+        report
+            .partial_reasons
+            .retain(|reason| reason.reason != "stale");
+    }
     if !path_matched {
         report.unmatched_path = request
             .path_prefix
@@ -165,6 +193,7 @@ fn empty(freshness: Freshness) -> CrossRepoResponse {
         generation: None,
         revision: None,
         freshness,
+        worktree_notice: None,
         unmatched_path: None,
         partial_reasons: Vec::new(),
         facts: Vec::new(),
@@ -214,6 +243,7 @@ fn finish(
         generation: Some(generation.id),
         revision: generation.revision,
         freshness,
+        worktree_notice: None,
         unmatched_path: None,
         partial_reasons: scan.reasons,
         facts: scan.facts,

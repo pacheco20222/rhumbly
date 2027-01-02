@@ -345,3 +345,111 @@ fn rust_test_reaches_a_changed_function_through_an_explicit_import_alias() {
         "{impact}"
     );
 }
+
+#[test]
+fn added_and_modified_tests_are_affected_without_reaching_another_change() {
+    let before = "#[test]\nfn existing() { assert_eq!(1, 1); }\n";
+    let repo = repo(&[("cases.rs", before)]);
+    write(
+        repo.path(),
+        "cases.rs",
+        "#[test]\nfn existing() { assert_eq!(2, 2); }\n#[test]\nfn added() {}\n",
+    );
+
+    let impact = report(repo.path(), &[]);
+    let names: std::collections::BTreeSet<_> = entries(&impact, "tests")
+        .iter()
+        .map(|test| {
+            test_dependent(&impact, test)["name"]
+                .as_str()
+                .expect("test name")
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["added", "existing"].into_iter().collect(),
+        "{impact}"
+    );
+}
+
+#[test]
+fn an_unreached_marker_has_different_uncertainty_than_no_marker() {
+    for (definition, expected) in [
+        ("fn other() {}", "no_test_markers_found"),
+        ("#[test]\nfn other() {}", "test_markers_not_reached"),
+    ] {
+        let caller = format!("fn helper() {{ change(); }}\n{definition}\n");
+        let repo = repo(&[("change.rs", BEFORE), ("caller.rs", &caller)]);
+        indexed_change(repo.path());
+
+        let impact = report(repo.path(), &[]);
+        assert!(entries(&impact, "tests").is_empty(), "{impact}");
+        assert!(has_reason(&impact, expected), "{impact}");
+        assert_eq!(
+            has_reason(&impact, "no_test_markers_found"),
+            expected == "no_test_markers_found"
+        );
+    }
+}
+
+#[test]
+fn added_test_definitions_are_selected_in_supported_languages() {
+    for (path, source, name) in [
+        (
+            "tests/App.Tests/OtherTests.cs",
+            "class OtherTests { [Fact] public void Reads() {} }",
+            "Reads",
+        ),
+        (
+            "Cases.php",
+            "<?php class Cases { #[Test] public function reads() {} }",
+            "reads",
+        ),
+        (
+            "case_test.go",
+            "package service\nimport \"testing\"\nfunc TestReads(t *testing.T) {}\n",
+            "TestReads",
+        ),
+        ("case.py", "def test_reads():\n    pass\n", "test_reads"),
+        ("case.ts", "test('reads', () => {});\n", "reads"),
+        (
+            "case.js",
+            "describe('suite', () => { it('reads', () => {}); });\n",
+            "reads",
+        ),
+    ] {
+        let repo = repo(&[("service.rs", BEFORE)]);
+        write(repo.path(), path, source);
+
+        let impact = report(repo.path(), &[]);
+        assert!(
+            entries(&impact, "tests").iter().any(|test| {
+                test["reason"] == "marker" && test_dependent(&impact, test)["name"] == name
+            }),
+            "{path}: {impact}"
+        );
+        assert!(!has_reason(&impact, "no_test_markers_found"));
+    }
+}
+
+#[test]
+fn adding_a_rust_test_attribute_selects_the_existing_function() {
+    let repo = repo(&[("case.rs", "fn reads() {}\n")]);
+    write(repo.path(), "case.rs", "#[test]\nfn reads() {}\n");
+    let impact = report(repo.path(), &[]);
+    let tests = entries(&impact, "tests");
+    assert_eq!(tests.len(), 1, "{impact}");
+    assert_eq!(test_dependent(&impact, &tests[0])["name"], "reads");
+}
+
+#[test]
+fn a_clean_tree_preserves_uncertainty_when_the_index_is_unavailable() {
+    let repo = repo(&[("service.rs", BEFORE)]);
+    let result = rhumbly(repo.path(), &["tests", "--affected", "--format", "compact"])
+        .assert()
+        .success();
+    let text = std::str::from_utf8(&result.get_output().stdout).expect("UTF-8");
+    assert!(text.starts_with("no changes to compare:"), "{text}");
+    assert!(text.contains("uncertainty stale_index"), "{text}");
+    assert!(!text.contains("full_suite"), "{text}");
+}

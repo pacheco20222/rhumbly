@@ -1,7 +1,7 @@
 use crate::{TimeoutArg, bounded, output::Output};
 use rhumbly_search::{
     DEFAULT_BUDGET_BYTES, DEFAULT_LIMIT, MAX_BUDGET_BYTES, MAX_LIMIT,
-    impact::{ImpactRequest, impact},
+    impact::{ImpactRequest, impact_with_format},
 };
 use std::{io::Write, path::Path};
 
@@ -41,7 +41,7 @@ impl ImpactArgs {
             strict: self.strict,
             timeout: self.timeout.get(),
         };
-        let report = impact(repo, &request)?;
+        let report = impact_with_format(repo, &request, output.budget_format())?;
         let observed = crate::traces::observations_for_impact(repo, &report)?;
         if self.strict && observed.observations.iter().any(|row| row.stale) {
             anyhow::bail!("strict impact query refuses stale runtime observations");

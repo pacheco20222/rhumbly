@@ -7,6 +7,7 @@ const CASES: &[(&str, fn())] = &[
     ("csharp_failed", csharp_failed),
     ("csharp_failed_silently", csharp_failed_silently),
     ("csharp_other_server", csharp_other_server),
+    ("csharp_msbuild_env", csharp_msbuild_env),
     ("dotnet_runtime", dotnet_runtime),
     ("phpactor_cache", phpactor_cache),
 ];
@@ -86,6 +87,92 @@ fn csharp_other_server() {
     assert!(result.diagnostics.is_empty());
 }
 
+fn csharp_msbuild_env() {
+    let (_workspace, root, _) = setup_workspace();
+    if let Ok(ServerTrust::ExplicitlyApproved {
+        allowlisted_env, ..
+    }) =
+        rhumbly_adapters::lsp_live::LspServerPreset::for_language(rhumbly_core::Language::CSharp)
+            .approve(Some("env"), Vec::new(), &root)
+    {
+        assert!(
+            allowlisted_env
+                .iter()
+                .any(|k| k == "DirectoryBuildPropsPath"),
+            "preset must forward existing DirectoryBuildPropsPath: {allowlisted_env:?}"
+        );
+    }
+    let path = RelativePath::new("src/Example.cs").expect("path");
+    fs::create_dir_all(root.join("src")).expect("folder");
+    fs::write(root.join(path.as_str()), CSHARP).expect("source");
+
+    let mut first = LiveLspClient::spawn(
+        LspClientConfig::new("csharp"),
+        &mock_trust("csharp_msbuild_env"),
+        &root,
+    )
+    .expect("start first C# mock");
+    let mut second = LiveLspClient::spawn(
+        LspClientConfig::new("csharp"),
+        &mock_trust("csharp_msbuild_env"),
+        &root,
+    )
+    .expect("start second C# mock");
+    first.did_open(&path, CSHARP).expect("open first");
+    second.did_open(&path, CSHARP).expect("open second");
+
+    let env1: Value = serde_json::from_str(
+        &first
+            .hover(&path, 0)
+            .expect("hover 1")
+            .hover
+            .expect("text 1")
+            .text,
+    )
+    .expect("json 1");
+    let env2: Value = serde_json::from_str(
+        &second
+            .hover(&path, 0)
+            .expect("hover 2")
+            .hover
+            .expect("text 2")
+            .text,
+    )
+    .expect("json 2");
+
+    let props1 = std::path::PathBuf::from(env1["props"].as_str().expect("props1 set"));
+    let obj1 = std::path::PathBuf::from(env1["obj"].as_str().expect("obj1 set"));
+    let props2 = std::path::PathBuf::from(env2["props"].as_str().expect("props2 set"));
+    let obj2 = std::path::PathBuf::from(env2["obj"].as_str().expect("obj2 set"));
+
+    assert_ne!(
+        props1, props2,
+        "concurrent servers must not share props path"
+    );
+    assert_ne!(obj1, obj2, "concurrent servers must not share obj path");
+    assert!(props1.is_file(), "props1 must exist while server lives");
+    assert!(props2.is_file(), "props2 must exist while server lives");
+    assert_eq!(props1.parent().map(|p| p.join("obj")), Some(obj1.clone()));
+
+    let xml = fs::read_to_string(&props1).expect("read props1");
+    assert!(xml.contains("GetDirectoryNameOfFileAbove"), "{xml}");
+    assert!(xml.contains("$(RHUMBLY_MSBUILD_OBJ)"), "{xml}");
+    assert!(xml.contains("DefaultItemExcludes"), "{xml}");
+    assert!(
+        !xml.contains(obj1.to_string_lossy().as_ref()),
+        "no path in xml: {xml}"
+    );
+
+    first.shutdown().expect("shutdown first");
+    assert!(!props1.exists(), "first private folder removed on shutdown");
+    assert!(props2.is_file(), "second private folder still alive");
+    second.shutdown().expect("shutdown second");
+    assert!(
+        !props2.exists(),
+        "second private folder removed on shutdown"
+    );
+}
+
 fn dotnet_runtime() {
     let (_workspace, root, _) = setup_workspace();
     let error = LiveLspClient::spawn(
@@ -155,6 +242,12 @@ pub(super) fn run_server(case: &str) -> bool {
                 continue;
             }
             Some("textDocument/diagnostic") => diagnostics(case, &message["params"], &text),
+            Some("textDocument/hover") if case == "csharp_msbuild_env" => json!({
+                "contents": json!({
+                    "props": env::var("DirectoryBuildPropsPath").ok(),
+                    "obj": env::var("RHUMBLY_MSBUILD_OBJ").ok(),
+                }).to_string()
+            }),
             Some("textDocument/rename" | "shutdown") => Value::Null,
             Some("exit") => break,
             method => unreachable!("unexpected mock method {method:?}"),
@@ -187,7 +280,7 @@ fn initialize(case: &str) -> Value {
         "csharp_other_server" => "another-csharp-server",
         _ => "csharp-ls",
     };
-    json!({"capabilities":{"renameProvider":true,"diagnosticProvider":{},"documentSymbolProvider":true},
+    json!({"capabilities":{"renameProvider":true,"diagnosticProvider":{},"documentSymbolProvider":true,"hoverProvider":true},
         "serverInfo":{"name":name}})
 }
 

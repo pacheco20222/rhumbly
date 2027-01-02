@@ -107,7 +107,7 @@ fn assert_site_targets(
         .filter(|link| {
             link.site.path == call.site.path && link.site.name_range == call.site.name_range
         })
-        .map(|link| &link.target);
+        .flat_map(|link| std::iter::once(&link.target).chain(&link.other_targets));
     for (direction, targets) in [
         ("callees", call.targets.iter().collect::<Vec<_>>()),
         ("callers", incoming_targets.collect()),

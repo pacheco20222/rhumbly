@@ -168,3 +168,79 @@ fn removed_interface_method_uses_base_evidence() {
     assert_eq!(&before[start..end], "int Read();");
     assert_recommendation(&impact, "contract_breaking_change");
 }
+
+#[test]
+fn runtime_initializer_only_edits_do_not_change_the_contract() {
+    for (path, source, name) in [
+        ("lib.rs", "pub static VALUE: u32 = 1;", "VALUE"),
+        ("lib.go", "package lib\nvar Value = 1\n", "Value"),
+        (
+            "lib.php",
+            "<?php class Library { public int $Value = 1; }",
+            "Value",
+        ),
+        (
+            "lib.ts",
+            "class Library { public readonly Value: number = 1; }",
+            "Value",
+        ),
+        ("lib.js", "class Library { static Value = 1; }", "Value"),
+        (
+            "lib.cs",
+            "public class Library { public int Value = 1; }",
+            "Value",
+        ),
+        (
+            "lib.cs",
+            "public class Library { public int Value { get; set; } = 1; }",
+            "Value",
+        ),
+        (
+            "lib.cs",
+            "public class Library { public int Other = 0, Value = 1; }",
+            "Value",
+        ),
+    ] {
+        let repo = repo(&[(path, source)]);
+        write(repo.path(), path, source.replace("= 1", "= 2"));
+        let impact = report(repo.path(), &[]);
+        let symbol = entries(&impact, "changed_symbols")
+            .iter()
+            .find(|symbol| symbol["name"] == name)
+            .expect("symbol with edited initializer");
+        assert_eq!(symbol["contract_change"], "body_only", "{impact}");
+        assert!(
+            entries(&impact, "affected_contracts").is_empty(),
+            "{impact}"
+        );
+    }
+}
+
+#[test]
+fn compile_time_constant_value_edits_change_the_contract() {
+    for (path, source) in [
+        ("lib.rs", "pub const VALUE: u32 = 1;"),
+        ("lib.go", "package lib\nconst VALUE = 1\n"),
+        (
+            "lib.cs",
+            "public class Library { public const int VALUE = 1; }",
+        ),
+        ("lib.php", "<?php class Library { public const VALUE = 1; }"),
+    ] {
+        let repo = repo(&[(path, source)]);
+        write(repo.path(), path, source.replace("= 1", "= 2"));
+        let impact = report(repo.path(), &[]);
+        assert!(
+            entries(&impact, "affected_contracts")
+                .iter()
+                .any(|contract| {
+                    contract["symbol"]
+                        .as_str()
+                        .expect("symbol")
+                        .ends_with("VALUE")
+                        && contract["kind"] == "signature_changed"
+                }),
+            "{path}: {impact}"
+        );
+    }
+}

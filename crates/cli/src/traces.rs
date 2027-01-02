@@ -143,6 +143,9 @@ pub(super) fn observations_for_calls(
                 for link in &group.links {
                     paths.insert(link.site.path.clone());
                     paths.insert(link.target.definition.path.clone());
+                    for other in &link.other_targets {
+                        paths.insert(other.definition.path.clone());
+                    }
                 }
             }
         }

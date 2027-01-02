@@ -157,7 +157,7 @@ fn limit_partial_no_index_and_unknown_path_keep_first_line_and_notices() -> Resu
     let unindexed = tempdir()?;
     assert_eq!(
         compact(unindexed.path())?.trim_end(),
-        "app: unavailable  0 facts"
+        "no published index; run `rhumbly index`\napp: unavailable  0 facts"
     );
 
     let huge = format!("//{}\n", " ".repeat(1_048_576));

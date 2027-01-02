@@ -1,9 +1,8 @@
-//! `--changed`: the sweep restricted to files that differ from HEAD.
+//! `--changed [--base <REV>]`: the sweep restricted to files that differ from a base commit.
 
 use anyhow::ensure;
-use rhumbly_core::{Language, RelativePath};
+use rhumbly_core::{Language, RelativePath, Revision};
 use rhumbly_workspace::{WalkedFile, Workspace};
-use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 const MAX_STATUS_PATHS: usize = 10_000;
@@ -25,26 +24,30 @@ impl ChangedScope {
     }
 }
 
-impl Serialize for ChangedScope {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str("changed")
-    }
-}
-
-/// The paths that Git reports as staged, unstaged or untracked.
+/// The paths that Git reports as staged, unstaged or untracked, or that differ from `--base`.
 pub(super) struct ChangedPaths {
+    pub(super) base_revision: Option<Revision>,
     paths: BTreeSet<RelativePath>,
     pub(super) truncated: bool,
 }
 
 impl ChangedPaths {
-    pub(super) fn read(workspace: &Workspace) -> anyhow::Result<Self> {
+    pub(super) fn read(workspace: &Workspace, base: Option<&str>) -> anyhow::Result<Self> {
         ensure!(
             workspace.git_dir.is_some(),
             "--changed requires a Git repository"
         );
+        if let Some(base) = base {
+            let changed = rhumbly_workspace::git::changed_since(workspace, base, MAX_STATUS_PATHS)?;
+            return Ok(Self {
+                base_revision: Some(changed.base_revision),
+                paths: changed.paths,
+                truncated: changed.truncated,
+            });
+        }
         let status = rhumbly_workspace::git::status(workspace, MAX_STATUS_PATHS)?;
         Ok(Self {
+            base_revision: None,
             paths: status.paths.into_iter().map(|entry| entry.path).collect(),
             truncated: status.truncated,
         })

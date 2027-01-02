@@ -1,6 +1,6 @@
 use super::cache::{ImportCache, LookupError};
 use crate::calls::{
-    narrowing::{Owners, policy::Targets},
+    narrowing::{Owners, module_path::targets, policy::Targets},
     state::State,
 };
 use rhumbly_core::{Language, PlainScope, RelativePath, SymbolKind};
@@ -59,6 +59,9 @@ pub(in crate::calls::narrowing) fn policy<'a>(
     else {
         return Ok(Targets::Name);
     };
+    if language == Language::Rust {
+        return rust_use(state, owners, reference, call_path, ordinal);
+    }
     if language == Language::Go {
         return go_policy(state, owners, reference, call_path, ordinal, scan);
     }
@@ -101,6 +104,41 @@ pub(in crate::calls::narrowing) fn policy<'a>(
     Ok(Targets::Imported {
         path: resolved.path,
         name_range: definition.symbol.name_range,
+    })
+}
+
+/// A Rust call bound to a `use` declaration reaches what the declared path names: nothing here
+/// when it leaves the repository. A renamed call that is queried by its local name keeps the
+/// name matches.
+fn rust_use<'a>(
+    state: &mut State<'_, '_>,
+    owners: &mut Owners,
+    reference: &StoredReference,
+    call_path: &RelativePath,
+    ordinal: u32,
+) -> Result<Targets<'a>, StoreError> {
+    let imports = match owners.imports.import_names(state, call_path) {
+        Ok(imports) => imports,
+        Err(LookupError::Aborted) => return Ok(Targets::Name),
+        Err(LookupError::Store(error)) => return Err(error),
+    };
+    let row = imports
+        .as_deref()
+        .and_then(|imports| imports.rows.iter().find(|row| row.ordinal == ordinal));
+    let Some((row, module)) = row.and_then(|row| Some((row, row.module.as_deref()?))) else {
+        return Ok(Targets::Name);
+    };
+    if row.imported != reference.name {
+        return Ok(Targets::Name);
+    }
+    let renamed = row.local.as_ref() != Some(&row.imported);
+    let qualifier = module.replace("::", ".");
+    let place = (call_path, row.range.start());
+    let found = targets(state, owners, place, &qualifier, &reference.name)?;
+    Ok(match found {
+        Some(targets) => targets,
+        None if renamed => Targets::RustRenamed(qualifier),
+        None => Targets::Name,
     })
 }
 

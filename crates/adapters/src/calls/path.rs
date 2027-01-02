@@ -35,7 +35,12 @@ pub(super) fn normalize(
     receiver: Node<'_>,
     exclude_terminal: bool,
 ) -> Option<(ReceiverKind, Option<String>)> {
-    if let Some(keyword) = keyword(source, receiver) {
+    // Rust `crate::f`, `self::f` and `super::f` name a module, which queries resolve.
+    let module_keyword = matches!(receiver.kind(), "crate" | "self" | "super")
+        && receiver
+            .parent()
+            .is_some_and(|parent| parent.kind() == "scoped_identifier");
+    if !module_keyword && let Some(keyword) = keyword(source, receiver) {
         return Some((keyword, None));
     }
     if !is_syntactic_path(receiver) {
@@ -96,7 +101,7 @@ fn path_segment(mut node: Node<'_>) -> Option<PathPart<'_>> {
     }
     let (name, prefix) = match node.kind() {
         "identifier" | "predefined_type" | "type_identifier" | "name" | "crate" | "super"
-        | "field_identifier" | "generic_name" => (node, None),
+        | "self" | "field_identifier" | "generic_name" => (node, None),
         _ => match part(node) {
             PathPart::Segment(name, prefix) => (name, prefix),
             PathPart::Expression => return Some(PathPart::Expression),
@@ -110,6 +115,7 @@ fn path_segment(mut node: Node<'_>) -> Option<PathPart<'_>> {
             | "name"
             | "crate"
             | "super"
+            | "self"
             | "field_identifier"
             | "generic_name"
     ) {

@@ -170,6 +170,7 @@ impl CallOptions {
         }
         SnapshotNotes {
             skipped: &report.skipped,
+            has_worktree_notice: report.worktree_notice.is_some(),
             coverage: &report.coverage,
             language: request.language,
             index_dir: &report.index_dir,

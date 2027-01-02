@@ -18,6 +18,8 @@ mod contracts;
 mod line_endings;
 #[path = "impact/output.rs"]
 mod output;
+#[path = "impact/reporting.rs"]
+mod reporting;
 #[path = "impact/test_detection.rs"]
 mod test_detection;
 

@@ -1,10 +1,10 @@
 //! `rhumbly expand`: the bytes behind an expansion handle, re-verified against the index.
 
 use crate::{ContextError, ExpandReport, MAX_BUDGET_BYTES, handle::Handle};
-use rhumbly_core::{ByteRange, Revision};
-use rhumbly_index::{GenerationId, PublishedState, read_published};
-use rhumbly_search::{prefix_within, read_verified};
-use std::path::Path;
+use rhumbly_core::{ByteRange, Freshness};
+use rhumbly_index::{PublishedGeneration, PublishedState, read_published};
+use rhumbly_search::{DEFAULT_TIMEOUT, WorktreeCheck, prefix_within, read_verified};
+use std::{path::Path, time::Instant};
 
 /// An expansion of one handle.
 pub struct ExpandRequest {
@@ -25,7 +25,7 @@ pub fn expand(start: &Path, request: &ExpandRequest) -> Result<ExpandReport, Con
         return Err(ContextError::BudgetOutOfRange);
     }
     let handle = Handle::decode(&request.handle)?;
-    let (generation, revision, bytes) = verified_file(start, &handle)?;
+    let (generation, bytes, worktree) = verified_file(start, &handle)?;
     let from = usize::try_from(handle.range.start()).ok();
     let to = usize::try_from(handle.range.end()).ok();
     let slice = from
@@ -48,8 +48,10 @@ pub fn expand(start: &Path, request: &ExpandRequest) -> Result<ExpandReport, Con
     let byte_range = ByteRange::new(handle.range.start(), shown_end)
         .map_err(|_| ContextError::MalformedHandle("handle range is invalid"))?;
     Ok(ExpandReport {
-        generation,
-        revision,
+        generation: generation.id,
+        revision: generation.revision,
+        freshness: worktree.freshness(Freshness::Fresh),
+        worktree_notice: worktree.notice(),
         path: handle.path,
         handle_range: handle.range,
         byte_range,
@@ -66,7 +68,8 @@ pub fn expand(start: &Path, request: &ExpandRequest) -> Result<ExpandReport, Con
 fn verified_file(
     start: &Path,
     handle: &Handle,
-) -> Result<(GenerationId, Option<Revision>, Vec<u8>), ContextError> {
+) -> Result<(PublishedGeneration, Vec<u8>, WorktreeCheck), ContextError> {
+    let started = Instant::now();
     let (workspace, (generation, files)) = match read_published(start)? {
         PublishedState::Available {
             workspace,
@@ -94,7 +97,14 @@ fn verified_file(
             "file changed since indexing",
         ));
     }
-    Ok((generation.id, generation.revision, bytes))
+    let worktree = WorktreeCheck::compare(
+        &workspace,
+        &generation,
+        &files,
+        DEFAULT_TIMEOUT.saturating_sub(started.elapsed()),
+        |_| true,
+    );
+    Ok((generation, bytes, worktree))
 }
 
 #[cfg(test)]

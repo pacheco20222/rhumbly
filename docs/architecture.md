@@ -52,7 +52,7 @@ bytes still match it. `unavailable` means no published snapshot could be
 read. Strict mode fails for stale or unavailable data, incomplete workspace
 verification, or missing extraction attempts.
 
-A partial report gives its reason in compact output and in JSON. It names
+A stale report gives any known counts of added, modified and deleted files in a notice. A partial report gives its reason in compact output and in JSON. It names
 example paths when available.
 
 Without an explicit `--limit`, the default compact summary analyses up to 256
@@ -85,7 +85,9 @@ The `rhumbly.architecture.v1` envelope contains `level`, `grouping`,
 timeouts, and scan omissions. `coverage` records workspace verification
 and extraction and call-scan counts. JSONL emits one complete envelope per
 line. Compact output prints a summary of module, dependency (noting name-only
-edges), cycle and entrypoint counts, up to 8 largest modules, 5 most-used
+edges), cycle and entrypoint counts, up to 8 largest modules by source files
+(folders with none are counted on a `without code:` line; each JSON module has
+`files` and `code_files`), 5 most-used
 modules, 5 modules that use the most others, up to 3 longest cycles (3 modules
 each), and up to 5 entrypoints. Pass `--full` for the complete compact listing
 of every module, dependency, cycle, entrypoint, fan-in and fan-out (`--full` is

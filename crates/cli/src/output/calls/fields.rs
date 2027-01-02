@@ -3,7 +3,7 @@ use crate::output::{
     symbols::{CoverageCount, ResultFields},
     traces::ObservedSection,
 };
-use rhumbly_core::Language;
+use rhumbly_core::{Language, SymbolKind};
 use rhumbly_search::calls::{CallQuery, CallReport, CallRequest, CallResults};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +34,10 @@ pub(super) struct Fields<'a> {
     endpoints: Vec<EndpointFields<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unlinked_calls: Option<UnlinkedFields<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calls_not_linked: Option<NotLinked>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uncalled_type: Option<&'static str>,
     truncation: CallTruncation<'a>,
     coverage: CoverageFields,
     budget: BudgetFields,
@@ -67,6 +71,11 @@ impl<'a> Fields<'a> {
                 && !report.base_declarations.names.is_empty(),
             endpoints: report.endpoints.iter().map(EndpointFields::from).collect(),
             unlinked_calls: UnlinkedFields::new(&report.unlinked_calls),
+            calls_not_linked: (report.calls_not_linked.count > 0).then_some(NotLinked {
+                count: report.calls_not_linked.count,
+                at_least: report.calls_not_linked.at_least,
+            }),
+            uncalled_type: report.uncalled_type.map(SymbolKind::as_str),
             truncation: CallTruncation::new(report),
             coverage: CoverageFields::from(report),
             budget: BudgetFields {
@@ -81,6 +90,12 @@ impl<'a> Fields<'a> {
             observed,
         }
     }
+}
+
+#[derive(Serialize)]
+struct NotLinked {
+    count: usize,
+    at_least: bool,
 }
 
 #[derive(Serialize)]

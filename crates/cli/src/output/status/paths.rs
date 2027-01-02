@@ -1,4 +1,4 @@
-use super::super::{Output, OutputFormat, escaped, short_revision};
+use super::super::{Notices, Output, OutputFormat, escaped, short_revision};
 use rhumbly_adapters::LineRange;
 use rhumbly_core::{Freshness, RelativePath, Revision};
 use rhumbly_index::{FileStatus, FileStatusState, GenerationId, PathStatusReport};
@@ -12,7 +12,18 @@ impl<W: Write> Output<W> {
             OutputFormat::Compact => render_compact(report),
             OutputFormat::Json | OutputFormat::Jsonl => String::new(),
         };
-        self.emit("rhumbly.status_paths.v1", fields, format_args!("{compact}"))
+        let notices = Notices::from(
+            report
+                .generation
+                .is_none()
+                .then(|| rhumbly_search::NO_INDEX_NOTICE.to_owned()),
+        );
+        self.emit_with(
+            "rhumbly.status_paths.v1",
+            &notices,
+            fields,
+            format_args!("{compact}"),
+        )
     }
 }
 

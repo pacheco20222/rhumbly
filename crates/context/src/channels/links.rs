@@ -61,24 +61,29 @@ pub(crate) fn caller_seeds(report: &CallReport, root: &SymbolHit, generic: bool)
     let mut links: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.links)
-        .filter(|link| same_definition(root, &link.target.definition))
+        .filter_map(|link| {
+            std::iter::once(&link.target)
+                .chain(&link.other_targets)
+                .find(|target| same_definition(root, &target.definition))
+                .map(|target| (link, target))
+        })
         .collect();
-    links.sort_by_key(|link| link.ambiguity.count);
+    links.sort_by_key(|(link, _)| link.ambiguity.count);
     let total = links.len();
-    links.retain(|link| link.ambiguity.count <= MAX_LINK_AMBIGUITY);
+    links.retain(|(link, _)| link.ambiguity.count <= MAX_LINK_AMBIGUITY);
     let skipped_generic = total - links.len();
     let seeds = links
         .into_iter()
         .take(LINKS_PER_HIT)
         .enumerate()
-        .map(|(index, link)| Seed {
+        .map(|(index, (link, target))| Seed {
             path: link.site.path.clone(),
             hash: link.site.provenance.file_hash,
             extractor: link.site.provenance.extractor.clone(),
             anchor: Anchor::Span(link.site.name_range),
             evidence: evidence(
                 root,
-                &link.target,
+                target,
                 Channel::Callers,
                 index + 1,
                 link.ambiguity.count,

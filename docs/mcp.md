@@ -1,6 +1,12 @@
 # MCP server
 
-`rhumbly mcp` runs a Model Context Protocol server over stdio so agents can call Rhumbly. It is a thin transport: each tool call is parsed with the CLI's own argument definition and run by the CLI's command handlers, so a tool result is identical to `rhumbly <command> --format jsonl` (same versioned Rhumbly schemas as `--format json`, on one line, with byte budgets charged for that line). Requirement: FR-12.
+`rhumbly mcp` runs a Model Context Protocol server over stdio so agents can call Rhumbly. It is a thin transport: each tool call is parsed with the CLI's own argument definition and run by the CLI's command handlers, so a tool result is identical to `rhumbly <command> --format jsonl` (same versioned Rhumbly schemas as `--format json`, on one line, with byte budgets charged for that line). With `rhumbly mcp --format compact`, recommended for agents, a result is instead the [compact text](#compact-results) of the CLI. Requirement: FR-12.
+
+Indexed query results carry worktree drift notices in `notices`, including
+when there are zero matches. For tools that accept `strict: true`, drift or
+an incomplete freshness check returns an error. Run `index` to publish or
+refresh the index for the server's worktree. Retrieval tools never refresh
+it automatically.
 
 ## Setup
 
@@ -33,6 +39,14 @@ Codex, in `~/.codex/config.toml`:
 command = "rhumbly"
 args = ["mcp", "--repo", "/abs/path"]
 ```
+
+## Compact results
+
+`rhumbly mcp --format compact` (or `rhumbly --format compact mcp`) returns what `rhumbly --format compact <command>` prints, which is many times smaller than the JSON envelope. Use it when a model reads the results. Keep the default when your client parses JSON.
+
+- Warnings that the CLI prints to stderr and that change how an answer must be read (stale or excluded files, invalid index entries, missing extractions, a deadline, a budget that admits nothing, maintenance warnings of `index`) come first in the result text.
+- `budget` and `tokenizer` bound the compact output, as in the CLI. Like stderr, the warning lines are outside that bound.
+- Source text lines are prefixed with `  | `, so source cannot pass for a notice.
 
 ## Tools
 
@@ -73,6 +87,8 @@ Optional arguments mirror the CLI flags (`limit`, `budget`, `strict`, `timeout`,
 `idempotentHint: false`. MCP annotations are static per tool, so clients see
 these hints for every `index` call, including structural-only requests.
 
+When `impact`, `tests`, or `diff` cuts results, the tool payload includes a `notices` array with counts and any applicable retry flag. Use the corresponding MCP argument, such as `budget` or `limit`.
+
 For example, call `path` with `{"from":"checkout","to":"PaymentService.Refresh","max_depth":3}`. The depth defaults to 5 and accepts 1–10. Deep `callers` and `path` results can exceed the default byte budget; raise `budget` when truncation reports `budget`.
 
 Pass `{"coverage": true}` to the `status` tool to include the same extraction
@@ -104,7 +120,7 @@ mode. For AST search, pass `mode: "ast"` with `language: "rust"`, `"csharp"`,
 
 The `context` and `expand` tools accept an optional `tokenizer` argument with values `bytes`
 (default) and `rhumbly-code-v1`. In token mode, `budget` limits the complete Rhumbly JSON result
-in the MCP text content. The surrounding JSON-RPC response is transport framing. Pass the
+in the MCP text content (the compact text when the server runs with `--format compact`). The surrounding JSON-RPC response is transport framing. Pass the
 tokenizer to each tool call that needs a token budget. See [context budgets](context.md#budget-units).
 
 ## Cypher queries
@@ -161,9 +177,9 @@ and `rhumbly ui` for the authenticated loopback explorer. See the
 - The repository is fixed when the server starts. Tools take no repository override. Path/glob arguments filter indexed files inside that repository (including `deps`'s `path` filter).
 - Client strings are single argv elements: flags use `--name=value` and positionals follow `--`, so no value can be read as a flag. Unknown arguments are rejected with JSON-RPC error `-32602`.
 - Input lines over 1 MiB are rejected; tool output over 8 MiB is an error result.
-- `--format` is ignored by `rhumbly mcp`: tool results are always JSON.
+- Tool results are JSON unless the server is started with `--format compact`. `--format json` and `jsonl` leave them unchanged.
 - `eval` is not exposed. Command failures return `isError: true`.
-- stdout carries only JSON-RPC messages; diagnostics and command warnings go to stderr.
+- stdout carries only JSON-RPC messages; diagnostics go to stderr, and so do command warnings unless `--format compact` puts them in the result.
 
 ## Live language server tools
 

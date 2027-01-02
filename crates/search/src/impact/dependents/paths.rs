@@ -1,10 +1,9 @@
-use super::{Edges, Node, Root};
+use super::{Edges, Node, Root, select};
 use crate::{
     deadline::Deadline,
     impact::{
         Definition, Dependent, Evidence, ImpactError, ImpactPath, ImpactReport, ImpactRequest,
-        Link, TestReason,
-        markers::{MarkerCache, test_path},
+        Link, markers::MarkerCache,
     },
     symbols::SymbolHit,
 };
@@ -67,7 +66,10 @@ impl<'a> Paths<'a> {
         links: &mut Vec<Link>,
         depth: usize,
     ) -> Result<(), ImpactError> {
-        let Some(edges) = visited.last().and_then(|key| self.edges.get(key)) else {
+        let Some(reached) = visited.last().cloned() else {
+            return Ok(());
+        };
+        let Some(edges) = self.edges.get(&reached) else {
             return Ok(());
         };
         for &(caller, edge) in edges {
@@ -79,6 +81,12 @@ impl<'a> Paths<'a> {
                 .and_then(|link| link.caller.as_ref())
                 .unwrap_or(&root.fact);
             let site = &edge.site;
+            // With overloads, report the evidence for the definition this edge was reached by.
+            let matched = edge
+                .other_targets
+                .iter()
+                .find(|other| node(&other.definition) == reached)
+                .unwrap_or(&edge.target);
             let link = Link {
                 path: site.path.clone(),
                 name: site.name.clone(),
@@ -90,8 +98,8 @@ impl<'a> Paths<'a> {
                     site.range,
                     &site.provenance.extractor,
                 ),
-                certainty: edge.target.certainty,
-                resolver: edge.target.resolver.clone(),
+                certainty: matched.certainty,
+                resolver: matched.resolver.clone(),
             };
             links.push(link);
             if links.len() == depth {
@@ -130,7 +138,7 @@ impl<'a> Paths<'a> {
             certainty,
         };
         self.used += serde_json::to_vec(&path)?.len();
-        if self.used > self.request.budget_bytes {
+        if self.used > crate::impact::MAX_EVIDENCE_BYTES {
             self.truncated = true;
             return Ok(());
         }
@@ -174,19 +182,21 @@ impl<'a> Paths<'a> {
         output: &mut ImpactReport,
     ) -> Result<bool, ImpactError> {
         if self.truncated {
-            output.truncate("budget");
+            output.truncate("impact_path_cap");
         }
         if self.candidate {
             output.note("candidate_links");
         }
-        if self.results.len() > self.request.limit {
-            output.truncate("dependents_limit");
-        }
         let mut ranked: Vec<_> = self.results.into_values().collect();
         ranked.sort_by(|(a, _), (b, _)| rank(a).cmp(&rank(b)));
-        ranked.truncate(self.request.limit);
         let markers = MarkerCache::new(&workspace.root, files, self.deadline);
-        Ok(add_ranked(ranked, markers, self.deadline, output))
+        Ok(select::add_ranked(
+            ranked,
+            markers,
+            self.deadline,
+            self.request.limit,
+            output,
+        ))
     }
 }
 
@@ -201,34 +211,6 @@ fn rank(dependent: &Dependent) -> (usize, std::cmp::Reverse<u8>, &RelativePath, 
         dependent.provenance.byte_range.start,
         dependent.provenance.byte_range.end,
     )
-}
-
-fn add_ranked<'a>(
-    ranked: Vec<(Dependent, Option<&'a SymbolHit>)>,
-    mut markers: MarkerCache<'a>,
-    deadline: Deadline,
-    output: &mut ImpactReport,
-) -> bool {
-    for (_, caller) in &ranked {
-        if let Some(hit) = caller {
-            markers.register(hit);
-        }
-    }
-    let mut found_marker = false;
-    for (dependent, caller) in ranked {
-        if deadline.expired() {
-            break;
-        }
-        let marker = caller.is_some_and(|hit| markers.marked(hit, output));
-        found_marker |= marker;
-        let reason = if marker {
-            Some(TestReason::Marker)
-        } else {
-            test_path(&dependent.path).then_some(TestReason::Path)
-        };
-        output.dependent(dependent, reason);
-    }
-    found_marker
 }
 
 fn strength(certainty: Certainty) -> u8 {
